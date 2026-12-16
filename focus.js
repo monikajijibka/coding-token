@@ -2,7 +2,7 @@
  * @local/dsh-coding-token/focus — preset-scoped focus layer for the Coding preset.
  *
  * Mounted INSIDE the `coding` preset only (so sibling presets keep their own tools
- * and prompt sections untouched). Two jobs:
+ * and prompt sections untouched). Three masks plus a runtime progress reminder:
  *
  *  1. Restrict inherited host tools that are unrelated to coding. The PTC SDK
  *     prompt is generated from the visible tool definitions; before this layer
@@ -13,6 +13,9 @@
  *     CUA guidance, the team playbook, timeline planning, deliverable-file hints,
  *     the web-surface blurb, @file-reference hints and harness source note.
  *     The plugins stay loaded globally; only this preset's prompt gets smaller.
+ *  3. Hard output budget: clamp `maxTokens` on every model request from this
+ *     preset via the `agent/request` waterfall (default 32,768), because the
+ *     persona's 1-2k target alone is advisory.
  */
 export const name = 'coding-focus'
 export const inject = ['tools', 'systemPrompt']
@@ -97,11 +100,31 @@ export const HIDE_SECTIONS = Object.freeze([
   { name: 'harness:source', order: 10000 },
 ])
 
+/** Default hard ceiling on output tokens per model request (reasoning included). */
+export const DEFAULT_MAX_OUTPUT_TOKENS = 32768
+
+function resolveMaxOutputTokens(config) {
+  const value = config?.maxOutputTokens
+  return Number.isSafeInteger(value) && value > 0 ? value : DEFAULT_MAX_OUTPUT_TOKENS
+}
+
+/** Default consecutive silent tool steps before a progress reminder. */
+export const DEFAULT_PROGRESS_QUIET_STEPS = 5
+
+const PROGRESS_AFTER_SPEECH = 'Your last {n} tool steps had no visible assistant text. Before your next tool call, tell the user what you have found and what you will do next in one short chat message in the user\'s language. Honor an explicit request for silence.'
+const PROGRESS_START = 'You started this turn with {n} tool steps and no visible text. Before your next tool call, tell the user in one sentence what you are doing and why, in the user\'s language. Honor an explicit request for silence.'
+
+function resolveQuietSteps(config) {
+  const value = config?.progressEverySteps
+  return Number.isSafeInteger(value) && value > 0 ? value : DEFAULT_PROGRESS_QUIET_STEPS
+}
+
 /**
  * Apply the Coding-only mask.
  * @param ctx - preset-scoped Cordis context (has tools + systemPrompt).
+ * @param config - optional { maxOutputTokens, progressEverySteps, progressReminder }.
  */
-export function apply(ctx) {
+export function apply(ctx, config = {}) {
   ctx.effect(() => ctx.tools.restrict({ deny: [...DENY_TOOLS] }), 'coding-focus: hide host-level tools unrelated to coding')
   for (const section of HIDE_SECTIONS) {
     ctx.effect(
@@ -119,4 +142,50 @@ export function apply(ctx) {
       sections: assembled.sections.filter(section => !HIDE_SECTIONS.some(hidden => hidden.name === section.name)),
     }
   })
+  // Hard output ceiling: the prompt budget is advisory, so clamp every request
+  // from this preset's agents. DSH treats maxTokens as the per-response cap
+  // (reasoning included); the loop reports finish kind `max-tokens` when hit.
+  const maxOutputTokens = resolveMaxOutputTokens(config)
+  ctx.on('agent/request', async (_context, next) => {
+    const callConfig = await next()
+    const current = callConfig?.maxTokens
+    const capped = typeof current === 'number' && current > 0
+      ? Math.min(current, maxOutputTokens)
+      : maxOutputTokens
+    return { ...callConfig, maxTokens: capped }
+  })
+  // Runtime progress reminder: models often ignore the persona's periodic
+  // update request and stay silent through many tool steps. Track silent tool
+  // steps from durable assistant messages and surface a runtime-context
+  // reminder once the streak reaches progressEverySteps; any visible text or a
+  // turn boundary clears the streak.
+  if (config?.progressReminder !== false) {
+    const quietSteps = resolveQuietSteps(config)
+    const progress = new WeakMap()
+    ctx.on('session/event', (session, event) => {
+      if (event?.type === 'turn/start' || event?.type === 'turn/end') {
+        progress.delete(session)
+        return
+      }
+      if (event?.type !== 'assistant/message') return
+      const blocks = event.data?.message?.content
+      if (!Array.isArray(blocks)) return
+      const row = progress.get(session) ?? { silent: 0, spoke: false }
+      if (blocks.some(block => block?.type === 'text' && typeof block.text === 'string' && block.text.trim().length > 0)) {
+        progress.set(session, { silent: 0, spoke: true })
+      } else if (blocks.some(block => block?.type === 'tool-call')) {
+        progress.set(session, { ...row, silent: Math.min(quietSteps, row.silent + 1) })
+      }
+    })
+    ctx.systemPrompt.context({
+      name: 'coding:progress-reminder',
+      order: 123,
+      text: (context) => {
+        const agent = context?.agent
+        const row = agent === undefined ? undefined : progress.get(agent.session)
+        if (row === undefined || row.silent < quietSteps) return ''
+        return (row.spoke ? PROGRESS_AFTER_SPEECH : PROGRESS_START).replace('{n}', String(quietSteps))
+      },
+    })
+  }
 }
