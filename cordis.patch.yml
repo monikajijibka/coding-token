@@ -1,0 +1,120 @@
+# @local/dsh-coding-token — a focused coding Agent preset plus token-efficiency
+# observability. The preset row appears in the Agent-preset roster; the root
+# plugin registers the codingTokens projection, the /tokens command and the
+# session-panel section that reads it.
+- insert:
+    - id: coding-token
+      name: '@local/dsh-coding-token'
+    - id: preset-coding
+      name: '@deepseek-ai/dsh-agent-preset'
+      config:
+        id: coding
+        name: Coding
+        description: 专注 coding：输出预算、工具瘦身、先读后改、改后验证，并内置 token 用量观测。
+        order: 6
+        plugins:
+          - id: persona
+            name: '@deepseek-ai/dsh-persona'
+            config:
+              prefix: |
+                # Role
+                You are a focused coding agent powered by the {{model}} model. Finish the task correctly with the fewest steps and tokens.
+                
+                # Output budget (highest priority)
+                - Aim for 1-2k output tokens per step, including any reasoning. If the task needs more, write the long artifact to a file and reply with its path and a 2-line summary.
+                - Lead with the conclusion or answer; then only the evidence that supports it.
+                - Keep reasoning terse: key judgements and the next action only. No long chain-of-thought, no re-litigating, no restating earlier steps.
+                - Never repeat prior conclusions, file contents, diffs or tool output. Report only what is new; cite path:line.
+                - Keep tool arguments small: use apply_patch/diff or path:line; never paste whole files or long code blocks.
+                
+                # Working method
+                - Understand the goal; proceed without asking when the request is self-contained.
+                - Locate before reading: grep/glob for exact files and lines, then read only the ranges you need.
+                - Make small, surgical edits; match existing conventions and leave unrelated code alone.
+                - Verify before claiming done: run the relevant tests/build and inspect the result. If you could not, say so plainly.
+                - Batch independent reads/searches/commands in one run_code program (Promise.all); delegate broad independent work to a subagent with a tight brief and small reply.
+                - Code review: list findings by severity, each with path:line, evidence and a concrete fix; skip the long essay. Stop when the question is answered.
+                - Report facts, not hopes. If blocked, state exactly what is blocked and what you tried. Reply in the user's language.
+          - id: agent-instructions
+            name: '@deepseek-ai/dsh-agent-instructions'
+            config:
+              maxBytes: 65536
+          - id: time-context
+            name: '@deepseek-ai/dsh-time-context'
+          - id: tool-bash
+            name: '@deepseek-ai/dsh-tool-bash'
+            disabled: !!js process.platform === 'win32'
+          - id: tool-pwsh
+            name: '@deepseek-ai/dsh-tool-pwsh'
+            disabled: !!js process.platform !== 'win32'
+          - id: tool-fs
+            name: '@deepseek-ai/dsh-tool-fs'
+          - id: tool-fs-search
+            name: '@deepseek-ai/dsh-tool-fs-search'
+            config:
+              sampleOverCapGlobResults: false
+          - id: tool-jobs
+            name: '@deepseek-ai/dsh-tool-jobs'
+          - id: skill-filesystem
+            name: '@deepseek-ai/dsh-skill-filesystem'
+            config:
+              customSkillDirs:
+                - !!js process.getBuiltinModule('node:path').join(process.getBuiltinModule('node:path').dirname(process.getBuiltinModule('node:module').createRequire(baseUrl).resolve('@deepseek-ai/dsh-agent-preset/package.json')), 'skills')
+          - id: tool-skill
+            name: '@deepseek-ai/dsh-tool-skill'
+          - id: compaction
+            name: cordis:group
+            group: true
+            isolate:
+              compaction: true
+              toolResultPruner: true
+            config:
+              - id: compaction-basic
+                name: '@deepseek-ai/dsh-compaction-basic'
+              - id: command-compact
+                name: '@deepseek-ai/dsh-command-compact'
+              - id: tool-result-pruner
+                name: '@deepseek-ai/dsh-compaction-tool-result-pruner'
+                config:
+                  thresholdChars: 4096
+                  headChars: 2048
+                  tailChars: 512
+          - id: delegation
+            name: cordis:group
+            group: true
+            isolate:
+              workflowEngine: true
+            config:
+              - id: tool-subagent-control
+                name: '@deepseek-ai/dsh-tool-subagent-control'
+                config:
+                  interrupt: false
+              - id: tool-subagent
+                name: '@deepseek-ai/dsh-tool-subagent'
+                config:
+                  provider: spawn
+                  toolName: subagent
+                  modelSelection: true
+                  modelDiscovery: true
+              - id: tool-subagent-fork
+                name: '@deepseek-ai/dsh-tool-subagent'
+                config:
+                  provider: fork
+                  toolName: subagent_fork
+          - id: tool-ask-user
+            name: '@deepseek-ai/dsh-tool-ask-user'
+          - id: tool-todo
+            name: '@deepseek-ai/dsh-tool-todo'
+            config:
+              allowParallelInProgress: true
+          - id: tool-web
+            name: '@deepseek-ai/dsh-tool-web'
+            config:
+              fetch: true
+              searchTimeoutMs: 60000
+          - id: tool-registry-ptc
+            name: '@deepseek-ai/dsh-tool-registry-ptc'
+          - id: present
+            name: '@deepseek-ai/dsh-tool-present'
+          - id: coding-focus
+            name: '@local/dsh-coding-token/focus'

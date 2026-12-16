@@ -1,0 +1,173 @@
+/**
+ * Host half of @local/dsh-coding-token.
+ *
+ * Registers:
+ *   - the `codingTokens` session projection (token usage + tool call tally),
+ *   - the `/tokens` command (a human-readable summary, no model call).
+ *
+ * The client half (client.js) renders the session-panel section from the same
+ * projection. The projection is registered at the host level, so every
+ * session benefits; the `coding` agent preset in cordis.patch.yml is the
+ * focused coding Agent itself.
+ */
+import {
+  KEY, STATE_VERSION, emptyState, applyEvent, cacheHitRate, promptTokens, totalTokens, formatSummary,
+} from './stats.js'
+
+export const name = 'coding-token'
+
+/** Session projections are required; commands are optional (a headless profile may omit them). */
+export const inject = ['sessionProjections']
+
+const NUMBER_FIELDS = [
+  'calls', 'inputTokens', 'outputTokens', 'cacheReadTokens', 'cacheWriteTokens',
+  'reasoningTokens', 'usageCalls', 'toolCalls', 'toolErrors', 'prunedResults', 'turns',
+]
+
+/** Minimal runtime validator for the persisted projection state (parse() contract). */
+function assertState(value) {
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) {
+    throw new TypeError('codingTokens state must be an object')
+  }
+  for (const field of NUMBER_FIELDS) {
+    const n = value[field]
+    if (typeof n !== 'number' || !Number.isFinite(n) || n < 0) {
+      throw new TypeError(`codingTokens state.${field} must be a non-negative finite number`)
+    }
+  }
+  if (value.tools === null || typeof value.tools !== 'object' || Array.isArray(value.tools)) {
+    throw new TypeError('codingTokens state.tools must be an object')
+  }
+  for (const entry of Object.values(value.tools)) {
+    if (entry === null || typeof entry !== 'object'
+      || typeof entry.calls !== 'number' || typeof entry.errors !== 'number') {
+      throw new TypeError('codingTokens state.tools entries must be { calls, errors }')
+    }
+  }
+  if (value.cacheReported !== undefined && typeof value.cacheReported !== 'boolean') {
+    throw new TypeError('codingTokens state.cacheReported must be a boolean when present')
+  }
+  if (value.pendingCalls !== undefined) {
+    if (value.pendingCalls === null || typeof value.pendingCalls !== 'object' || Array.isArray(value.pendingCalls)) {
+      throw new TypeError('codingTokens state.pendingCalls must be an object when present')
+    }
+    for (const name of Object.values(value.pendingCalls)) {
+      if (typeof name !== 'string') throw new TypeError('codingTokens state.pendingCalls values must be tool names')
+    }
+  }
+  return value
+}
+
+const stateSchema = {
+  parse(value) { return assertState(value) },
+  safeParse(value) {
+    try { return { success: true, data: assertState(value) } }
+    catch (error) { return { success: false, error } }
+  },
+}
+
+/** Wire view shape: raw counters plus derived metrics and hints. */
+function viewOf(state) {
+  const prompt = promptTokens(state)
+  const total = totalTokens(state)
+  const hit = cacheHitRate(state)
+  const tools = Object.keys(state.tools)
+    .map(key => ({ name: key, calls: state.tools[key].calls, errors: state.tools[key].errors }))
+    .sort((a, b) => b.calls - a.calls || a.name.localeCompare(b.name))
+    .slice(0, 12)
+  const hints = []
+  if (state.usageCalls > 0 && hit !== null && hit < 0.5) {
+    hints.push('缓存命中率偏低：尽量保持前缀稳定，避免频繁改写早期历史。')
+  }
+  if (state.toolErrors > 0) {
+    hints.push(`有 ${state.toolErrors} 次工具调用失败：检查失败工具的参数与前置条件，避免重复试错。`)
+  }
+  if (state.toolCalls >= 20 && state.usageCalls > 0 && state.toolCalls / state.usageCalls > 12) {
+    hints.push('单次模型响应触发的工具调用偏多：考虑把独立调用合进一个 run_code 程序或交给子 agent。')
+  }
+  if (state.prunedResults > 0) {
+    hints.push(`已裁剪 ${state.prunedResults} 次过大的工具结果，节省了上下文。`)
+  }
+  return {
+    usageCalls: state.usageCalls,
+    turns: state.turns,
+    inputTokens: state.inputTokens,
+    outputTokens: state.outputTokens,
+    cacheReadTokens: state.cacheReadTokens,
+    cacheWriteTokens: state.cacheWriteTokens,
+    reasoningTokens: state.reasoningTokens,
+    promptTokens: prompt,
+    totalTokens: total,
+    cacheHitRate: hit,
+    toolCalls: state.toolCalls,
+    toolErrors: state.toolErrors,
+    prunedResults: state.prunedResults,
+    tools,
+    hints,
+  }
+}
+
+const viewSchema = {
+  parse(value) {
+    if (value === null || typeof value !== 'object' || typeof value.usageCalls !== 'number') {
+      throw new TypeError('codingTokens view must be an object with usageCalls')
+    }
+    return value
+  },
+  safeParse(value) {
+    try { return { success: true, data: viewSchema.parse(value) } }
+    catch (error) { return { success: false, error } }
+  },
+}
+
+/** One cached view per immutable state reference, so unchanged states do not republish. */
+const viewCache = new WeakMap()
+function stableView(state) {
+  let cached = viewCache.get(state)
+  if (cached === undefined) {
+    cached = viewOf(state)
+    viewCache.set(state, cached)
+  }
+  return cached
+}
+
+/**
+ * Plugin body.
+ * @param ctx - Cordis context carrying sessionProjections (and usually commands).
+ */
+export async function apply(ctx) {
+  const handle = await ctx.sessionProjections.register({
+    key: KEY,
+    stateSchema,
+    stateVersion: STATE_VERSION,
+    init: () => emptyState(),
+    apply: applyEvent,
+    wire: { viewSchema, view: stableView, summary: false },
+  })
+
+  // Optional command surface: absent in headless profiles, present in Web/CLI.
+  // ctx.get() returns undefined for an unmounted optional service; a direct
+  // ctx.commands access would throw unless `commands` were a required inject.
+  const commands = typeof ctx.get === 'function' ? ctx.get('commands') : undefined
+  if (commands !== undefined) {
+    ctx.effect(() => commands.register({
+      definitionId: 'dsh-coding-token/tokens',
+      name: 'tokens',
+      description: '显示本会话的 token 用量、缓存命中与工具调用统计（不消耗模型 token）',
+      handler: (invocation) => {
+        try {
+          const session = invocation?.agent?.session
+          if (session === undefined) {
+            return { kind: 'error', text: '没有可用的会话上下文。' }
+          }
+          return { kind: 'success', text: formatSummary(handle.stateOf(session)) }
+        } catch (error) {
+          return { kind: 'error', text: '读取 token 统计失败：' + (error instanceof Error ? error.message : String(error)) }
+        }
+      },
+    }), 'coding-token: /tokens command')
+  }
+}
+
+/** Exported for tests. */
+export const internals = { viewOf, assertState, stateSchema, viewSchema }

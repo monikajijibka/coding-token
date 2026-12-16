@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Coding token efficiency",
+    "description": "Adds the Coding agent preset (read-first surgical edits, verification, batching, lean context) and a session-panel token usage section with cache-hit and tool-call stats plus a /tokens command."
+  }
+}

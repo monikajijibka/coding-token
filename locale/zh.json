@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Coding 专注模式与 Token 用量",
+    "description": "新增 Coding Agent 预设（先读后改、改后验证、批量工具调用、精简上下文）和会话面板的 Token 用量区：缓存命中、工具调用统计，以及不消耗模型 token 的 /tokens 命令。"
+  }
+}
