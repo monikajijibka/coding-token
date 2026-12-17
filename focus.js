@@ -1,5 +1,5 @@
 /**
- * @local/dsh-coding-token/focus — preset-scoped focus layer for the Coding preset.
+ * dsh-coding-token/focus — preset-scoped focus layer for the Coding preset.
  *
  * Mounted INSIDE the `coding` preset only (so sibling presets keep their own tools
  * and prompt sections untouched). Three masks plus a runtime progress reminder:

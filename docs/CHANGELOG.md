@@ -1,6 +1,6 @@
 # 开发与验证记录（CHANGELOG）
 
-> 本文件保留 `@local/dsh-coding-token` 自 v2 起的开发日志、版本改动与验证记录，供维护与评测参考；面向使用者的说明见 [README](../README.md)。
+> 本文件保留 `dsh-coding-token` 自 v2 起的开发日志、版本改动与验证记录，供维护与评测参考；面向使用者的说明见 [README](../README.md)。
 
 ## 2026-12-16 优化（v2）
 

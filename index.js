@@ -1,5 +1,5 @@
 /**
- * Host half of @local/dsh-coding-token.
+ * Host half of dsh-coding-token.
  *
  * Registers:
  *   - the `codingTokens` session projection (token usage + tool call tally),

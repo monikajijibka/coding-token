@@ -119,7 +119,7 @@ test('code-review skill exists with valid frontmatter and the evidence workflow'
 test('coding preset wires the bundle skills dir into skill-filesystem', () => {
   const patch = readFileSync(join(root, 'cordis.patch.yml'), 'utf8')
   assert.match(patch, /customSkillDirs/)
-  assert.ok(patch.includes("resolve('@local/dsh-coding-token/package.json')"), 'bundle skills dir must be a customSkillDir')
+  assert.ok(patch.includes("resolve('dsh-coding-token/package.json')"), 'bundle skills dir must be a customSkillDir')
   const pkg = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'))
   assert.ok(pkg.files.includes('skills'), 'package.json files must ship skills/')
 })

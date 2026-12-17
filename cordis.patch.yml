@@ -1,10 +1,10 @@
-# @local/dsh-coding-token — a focused coding Agent preset plus token-efficiency
+# dsh-coding-token — a focused coding Agent preset plus token-efficiency
 # observability. The preset row appears in the Agent-preset roster; the root
 # plugin registers the codingTokens projection, the /tokens command and the
 # session-panel section that reads it.
 - insert:
     - id: coding-token
-      name: '@local/dsh-coding-token'
+      name: 'dsh-coding-token'
     - id: preset-coding
       name: '@deepseek-ai/dsh-agent-preset'
       config:
@@ -68,7 +68,7 @@
             config:
               customSkillDirs:
                 - !!js process.getBuiltinModule('node:path').join(process.getBuiltinModule('node:path').dirname(process.getBuiltinModule('node:module').createRequire(baseUrl).resolve('@deepseek-ai/dsh-agent-preset/package.json')), 'skills')
-                - !!js process.getBuiltinModule('node:path').join(process.getBuiltinModule('node:path').dirname(process.getBuiltinModule('node:module').createRequire(baseUrl).resolve('@local/dsh-coding-token/package.json')), 'skills')
+                - !!js process.getBuiltinModule('node:path').join(process.getBuiltinModule('node:path').dirname(process.getBuiltinModule('node:module').createRequire(baseUrl).resolve('dsh-coding-token/package.json')), 'skills')
           - id: tool-skill
             name: '@deepseek-ai/dsh-tool-skill'
           - id: compaction
@@ -124,7 +124,7 @@
           - id: present
             name: '@deepseek-ai/dsh-tool-present'
           - id: coding-focus
-            name: '@local/dsh-coding-token/focus'
+            name: 'dsh-coding-token/focus'
             config:
               maxOutputTokens: 32768
               progressEverySteps: 5

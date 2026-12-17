@@ -1,4 +1,4 @@
-# @local/dsh-coding-token — 验证记录
+# dsh-coding-token — 验证记录
 
 ## MVP（2026-12-16 早先）
 

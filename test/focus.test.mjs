@@ -66,7 +66,7 @@ test('manifest exports ./focus and patch mounts the focus row inside the coding 
   assert.equal(pkg.exports['./focus'], './focus.js')
   assert.ok(pkg.files.includes('focus.js'))
   const patch = readFileSync(join(root, 'cordis.patch.yml'), 'utf8')
-  assert.match(patch, /id: coding-focus\n\s+name: '@local\/dsh-coding-token\/focus'\n\s+config:\n\s+maxOutputTokens: 32768/)
+  assert.match(patch, /id: coding-focus\n\s+name: 'dsh-coding-token\/focus'\n\s+config:\n\s+maxOutputTokens: 32768/)
   assert.match(patch, /progressEverySteps: 5/)
   const m = patch.match(/prefix: \|\n([\s\S]*?)\n          - id: agent-instructions/)
   assert.ok(m, 'persona block not found')

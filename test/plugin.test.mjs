@@ -100,7 +100,7 @@ test('apply tolerates a context without commands (headless)', async () => {
 
 test('manifest declares bundle patch, client entry and valid exports', () => {
   const pkg = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'))
-  assert.equal(pkg.name, '@local/dsh-coding-token')
+  assert.equal(pkg.name, 'dsh-coding-token')
   assert.equal(pkg.type, 'module')
   assert.equal(pkg.dsh.bundle.patch, './cordis.patch.yml')
   assert.equal(pkg.dsh.client.platform, 'web')

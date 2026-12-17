@@ -1,6 +1,6 @@
 # dsh-coding-token
 
-DeepSeek Harness 的编码 Agent 预设与 Token 用量观测插件（bundle，包名 `@local/dsh-coding-token`）。一个插件同时提供：
+DeepSeek Harness 的编码 Agent 预设与 Token 用量观测插件（bundle，包名 `dsh-coding-token`）。一个插件同时提供：
 
 - **Coding 预设**：专注编码、少走弯路的 Agent 角色与上下文配置；
 - **Token 用量观测**：会话投影、会话面板区块与 `/tokens` 命令。
@@ -35,9 +35,15 @@ DeepSeek Harness 的编码 Agent 预设与 Token 用量观测插件（bundle，�
 
 ## 安装
 
-通过 DeepSeek Harness 的插件管理器添加本目录或打包后的 `.tgz`；也可以在已配置好 DSH 的环境执行：
+安装已发布的 npm 包：
 
+```sh
+dsh plugin --profile <profile> add dsh-coding-token
 ```
+
+也可以从本目录或打包后的 `.tgz` 安装（例如在仓库根目录执行 `npm pack` 后）：
+
+```sh
 dsh plugin --profile <profile> add <本目录路径或 .tgz 路径>
 ```
 

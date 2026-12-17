@@ -1,9 +1,9 @@
 /**
- * Client half of @local/dsh-coding-token: a compact Token usage section in the
+ * Client half of dsh-coding-token: a compact Token usage section in the
  * Session panel, read from the `codingTokens` session projection.
  */
 window.__ModuleLoader__.load({
-  id: '@local/dsh-coding-token',
+  id: 'dsh-coding-token',
   factory(require) {
     const React = require('react');
     const h = React.createElement;

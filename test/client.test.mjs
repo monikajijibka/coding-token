@@ -29,7 +29,7 @@ function loadClient() {
   }
   vm.runInNewContext(source, sandbox, { filename: 'client.js' })
   assert.ok(loaded, 'client.js must call __ModuleLoader__.load')
-  assert.equal(loaded.id, '@local/dsh-coding-token')
+  assert.equal(loaded.id, 'dsh-coding-token')
   const exports = loaded.factory((id) => {
     if (id === 'react') return React
     throw new Error('unexpected require ' + id)
