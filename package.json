@@ -6,11 +6,11 @@
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/monikajijibka/coding-token.git"
+    "url": "git+https://github.com/monikajijibka/dsh-coding-token.git"
   },
-  "homepage": "https://github.com/monikajijibka/coding-token#readme",
+  "homepage": "https://github.com/monikajijibka/dsh-coding-token#readme",
   "bugs": {
-    "url": "https://github.com/monikajijibka/coding-token/issues"
+    "url": "https://github.com/monikajijibka/dsh-coding-token/issues"
   },
   "exports": {
     ".": "./index.js",
