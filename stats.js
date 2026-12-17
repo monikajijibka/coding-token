@@ -27,7 +27,12 @@ export function emptyState() {
     reasoningTokens: 0,
     usageCalls: 0,
     toolCalls: 0,
+    // Inner PTC sub-calls (tools dispatched inside run_code), counted separately
+    // from model-visible toolCalls so batching is not double-counted.
+    ptcCalls: 0,
     toolErrors: 0,
+    // Inner PTC sub-call errors, kept separate from outer toolErrors.
+    ptcErrors: 0,
     tools: {},
     prunedResults: 0,
     turns: 0,
@@ -95,7 +100,7 @@ export function applyEvent(state, event) {
         // Track whether the adapter reported any cache bucket at all: a
         // provider that never reports cache tokens must not read as 0% hit.
         cacheReported: state.cacheReported === true
-          || usage.cacheReadTokens !== undefined || usage.cacheWriteTokens !== undefined,
+          || typeof usage.cacheReadTokens === 'number' || typeof usage.cacheWriteTokens === 'number',
       }
     }
     case 'tool/call': {
@@ -120,13 +125,17 @@ export function applyEvent(state, event) {
       }
     }
     case 'tool/ptc-dispatch': {
-      // One settled PTC sub-call: the real tool name and its outcome.
+      // One settled PTC sub-call (a tool dispatched inside run_code). Count it in
+      // ptcCalls/ptcErrors, NOT toolCalls/toolErrors: the outer run_code tool/call
+      // already counts the model-visible invocation, so adding both would
+      // double-count and make the fan-out hint penalize the batching the persona
+      // encourages. Inner errors stay separate so 'N calls / M errors' is coherent.
       const name = typeof data?.name === 'string' ? data.name : 'unknown'
       const isError = data?.isError === true
       return {
         ...state,
-        toolCalls: state.toolCalls + 1,
-        toolErrors: state.toolErrors + (isError ? 1 : 0),
+        ptcCalls: (state.ptcCalls ?? 0) + 1,
+        ptcErrors: (state.ptcErrors ?? 0) + (isError ? 1 : 0),
         tools: bumpTool(state.tools, name, isError),
       }
     }
@@ -135,6 +144,11 @@ export function applyEvent(state, event) {
     }
     case 'turn/start': {
       return { ...state, turns: state.turns + 1 }
+    }
+    case 'turn/end': {
+      // Abandoned calls (interrupted, never settled) must not accumulate in the
+      // checkpoint across turns; drop still-pending entries at turn end.
+      return Object.keys(state.pendingCalls).length === 0 ? state : { ...state, pendingCalls: {} }
     }
     default:
       return state
@@ -177,7 +191,7 @@ export function formatSummary(state) {
     `  prompt: ${compact(promptTokens(state))} (uncached ${compact(state.inputTokens)}, cache read ${compact(state.cacheReadTokens)}, cache write ${compact(state.cacheWriteTokens)})`,
     `  output: ${compact(state.outputTokens)}${state.reasoningTokens > 0 ? ` (reasoning ${compact(state.reasoningTokens)})` : ''}`,
     `  total: ${compact(totalTokens(state))} tokens; cache hit ${pct(cacheHitRate(state))}`,
-    `  tools: ${state.toolCalls} calls, ${state.toolErrors} errors; pruned results: ${state.prunedResults}`,
+    `  tools: ${state.toolCalls} calls${(state.ptcCalls ?? 0) > 0 ? ` (+${state.ptcCalls} PTC sub-calls)` : ''}, ${state.toolErrors} errors${(state.ptcErrors ?? 0) > 0 ? ` (+${state.ptcErrors} sub-call errors)` : ''}; pruned results: ${state.prunedResults}`,
   ]
   const names = Object.keys(state.tools).sort((a, b) => state.tools[b].calls - state.tools[a].calls)
   if (names.length > 0) {

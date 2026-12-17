@@ -4,6 +4,7 @@ import { readFileSync, existsSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { dirname, join } from 'node:path'
 import { apply, inject, name, internals } from '../index.js'
+import { emptyState, applyEvent } from '../stats.js'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const root = join(here, '..')
@@ -124,4 +125,13 @@ test('bundle patch declares the coding preset and the coding-token plugin', () =
   assert.match(patch, /thresholdChars: 4096/)
   assert.doesNotMatch(patch, /dsh-tool-goal/)
   assert.doesNotMatch(patch, /dsh-tool-schedule/)
+})
+
+test('REGRESSION batching into run_code does not trigger the tool fan-out hint', () => {
+  let s = emptyState()
+  s = applyEvent(s, { type: 'assistant/message', data: { usage: { inputTokens: 100, outputTokens: 20 } } })
+  s = applyEvent(s, { type: 'tool/call', data: { name: 'run_code', callId: 'p1' } })
+  Array.from({ length: 20 }).forEach(() => { s = applyEvent(s, { type: 'tool/ptc-dispatch', data: { name: 'read', isError: false } }) })
+  const v = internals.viewOf(s)
+  assert.ok(!v.hints.some(h => h.includes('工具调用偏多')), 'batching must not be flagged as fan-out')
 })

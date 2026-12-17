@@ -22,6 +22,8 @@ window.__ModuleLoader__.load({
       'usage.calls': '模型响应',
       'usage.tools': '工具调用',
       'usage.errors': '失败',
+      'usage.subcalls': '子调用',
+      'usage.suberrors': '子调用失败',
       'usage.pruned': '已裁剪结果',
       'hint.title': '优化提示',
       'tools.title': '按工具',
@@ -39,6 +41,8 @@ window.__ModuleLoader__.load({
       'usage.calls': 'Model responses',
       'usage.tools': 'Tool calls',
       'usage.errors': 'failed',
+      'usage.subcalls': 'sub-calls',
+      'usage.suberrors': 'sub-call errors',
       'usage.pruned': 'Pruned results',
       'hint.title': 'Optimization hints',
       'tools.title': 'By tool',
@@ -99,9 +103,11 @@ window.__ModuleLoader__.load({
         rows.push(h('div', { key: 'no-usage', style: { color: 'var(--dsw-alias-label-tertiary, #888)' } }, t('empty.usage')));
       }
 
-      const toolValue = view.toolErrors > 0
-        ? view.toolCalls + ' · ' + t('usage.errors') + ' ' + view.toolErrors
-        : String(view.toolCalls);
+      const toolParts = [String(view.toolCalls)];
+      if ((view.ptcCalls ?? 0) > 0) toolParts.push('+' + view.ptcCalls + ' ' + t('usage.subcalls'));
+      if (view.toolErrors > 0) toolParts.push(t('usage.errors') + ' ' + view.toolErrors);
+      if ((view.ptcErrors ?? 0) > 0) toolParts.push(t('usage.suberrors') + ' ' + view.ptcErrors);
+      const toolValue = toolParts.join(' · ');
       rows.push(h(Row, { key: 'tools', label: t('usage.tools'), value: toolValue }));
       if (view.prunedResults > 0) {
         rows.push(h(Row, { key: 'pruned', label: t('usage.pruned'), value: String(view.prunedResults) }));
@@ -146,7 +152,12 @@ window.__ModuleLoader__.load({
             locale: NS,
           }, TokenSection));
         } catch (error) {
-          console.warn('[coding-token] client registration failed:', error);
+          // Declared degradation: a registration failure must not break the client
+          // module loader, so it cannot be rethrown. Behavior: the Token usage
+          // section is absent and the user UI shows NOTHING (still silent); the
+          // error is visible only in the DevTools console via console.error.
+          // This is a console-only, documented degradation, not a UI-visible error.
+          console.error('[coding-token] client registration failed; Token usage section disabled:', error);
         }
       },
     };

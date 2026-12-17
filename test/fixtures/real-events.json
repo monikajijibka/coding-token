@@ -1,0 +1,2456 @@
+{
+ "_note": "Real session events from session-4a8cd7ce (2026-12-17), field locations preserved; bulk payloads (arguments/content/reasoning) trimmed. Replayed by test/real-replay.test.mjs.",
+ "events": [
+  {
+   "type": "turn/start",
+   "data": {
+    "turn": 1
+   }
+  },
+  {
+   "type": "assistant/message",
+   "data": {
+    "usage": {
+     "inputTokens": 75621,
+     "outputTokens": 1923,
+     "totalTokens": 77544
+    }
+   }
+  },
+  {
+   "type": "tool/call",
+   "data": {
+    "name": "run_code",
+    "callId": "call_00_PVtMVBF89bRsFHNf3eew2801"
+   }
+  },
+  {
+   "type": "tool/ptc-dispatch",
+   "data": {
+    "name": "project_cards",
+    "isError": false
+   }
+  },
+  {
+   "type": "tool/ptc-dispatch",
+   "data": {
+    "name": "pwsh",
+    "isError": true
+   }
+  },
+  {
+   "type": "tool/result",
+   "data": {
+    "message": {
+     "toolCallId": "call_00_PVtMVBF89bRsFHNf3eew2801",
+     "isError": true
+    }
+   }
+  },
+  {
+   "type": "assistant/message",
+   "data": {
+    "usage": {
+     "inputTokens": 1868,
+     "outputTokens": 2227,
+     "totalTokens": 81407,
+     "cacheReadTokens": 77312
+    }
+   }
+  },
+  {
+   "type": "turn/end",
+   "data": {
+    "turn": 1
+   }
+  },
+  {
+   "type": "turn/start",
+   "data": {
+    "turn": 2
+   }
+  },
+  {
+   "type": "assistant/message",
+   "data": {
+    "usage": {
+     "inputTokens": 81927,
+     "outputTokens": 427,
+     "totalTokens": 82354
+    }
+   }
+  },
+  {
+   "type": "tool/call",
+   "data": {
+    "name": "run_code",
+    "callId": "call_00_hLWYCvteDFj3DlUFvFZA7434"
+   }
+  },
+  {
+   "type": "tool/ptc-dispatch",
+   "data": {
+    "name": "sessions_list",
+    "isError": false
+   }
+  },
+  {
+   "type": "tool/ptc-dispatch",
+   "data": {
+    "name": "sessions_read",
+    "isError": false
+   }
+  },
+  {
+   "type": "tool/result",
+   "data": {
+    "message": {
+     "toolCallId": "call_00_hLWYCvteDFj3DlUFvFZA7434",
+     "isError": false
+    }
+   }
+  },
+  {
+   "type": "assistant/message",
+   "data": {
+    "usage": {
+     "inputTokens": 16544,
+     "outputTokens": 911,
+     "totalTokens": 99375,
+     "cacheReadTokens": 81920
+    }
+   }
+  },
+  {
+   "type": "tool/call",
+   "data": {
+    "name": "run_code",
+    "callId": "call_00_UdL9uzPU3GmqQrXAdMVR3434"
+   }
+  },
+  {
+   "type": "tool/ptc-dispatch",
+   "data": {
+    "name": "glob",
+    "isError": false
+   }
+  },
+  {
+   "type": "tool/result",
+   "data": {
+    "message": {
+     "toolCallId": "call_00_UdL9uzPU3GmqQrXAdMVR3434",
+     "isError": false
+    }
+   }
+  },
+  {
+   "type": "assistant/message",
+   "data": {
+    "usage": {
+     "inputTokens": 664,
+     "outputTokens": 222,
+     "totalTokens": 100214,
+     "cacheReadTokens": 99328
+    }
+   }
+  },
+  {
+   "type": "tool/call",
+   "data": {
+    "name": "run_code",
+    "callId": "call_00_TezVzcxLIkUJ7fi1iQEw8963"
+   }
+  },
+  {
+   "type": "tool/ptc-dispatch",
+   "data": {
+    "name": "read",
+    "isError": false
+   }
+  },
+  {
+   "type": "tool/ptc-dispatch",
+   "data": {
+    "name": "read",
+    "isError": false
+   }
+  },
+  {
+   "type": "tool/ptc-dispatch",
+   "data": {
+    "name": "read",
+    "isError": false
+   }
+  },
+  {
+   "type": "tool/ptc-dispatch",
+   "data": {
+    "name": "read",
+    "isError": false
+   }
+  },
+  {
+   "type": "tool/ptc-dispatch",
+   "data": {
+    "name": "read",
+    "isError": false
+   }
+  },
+  {
+   "type": "tool/result",
+   "data": {
+    "message": {
+     "toolCallId": "call_00_TezVzcxLIkUJ7fi1iQEw8963",
+     "isError": false
+    }
+   }
+  },
+  {
+   "type": "assistant/message",
+   "data": {
+    "usage": {
+     "inputTokens": 10020,
+     "outputTokens": 1832,
+     "totalTokens": 111820,
+     "cacheReadTokens": 99968
+    }
+   }
+  },
+  {
+   "type": "tool/call",
+   "data": {
+    "name": "run_code",
+    "callId": "call_00_4zkG2TdOj54amTuSy4L77615"
+   }
+  },
+  {
+   "type": "tool/ptc-dispatch",
+   "data": {
+    "name": "read",
+    "isError": false
+   }
+  },
+  {
+   "type": "tool/ptc-dispatch",
+   "data": {
+    "name": "read",
+    "isError": false
+   }
+  },
+  {
+   "type": "tool/ptc-dispatch",
+   "data": {
+    "name": "read",
+    "isError": false
+   }
+  },
+  {
+   "type": "tool/ptc-dispatch",
+   "data": {
+    "name": "read",
+    "isError": false
+   }
+  },
+  {
+   "type": "tool/ptc-dispatch",
+   "data": {
+    "name": "read",
+    "isError": false
+   }
+  },
+  {
+   "type": "tool/result",
+   "data": {
+    "message": {
+     "toolCallId": "call_00_4zkG2TdOj54amTuSy4L77615",
+     "isError": false
+    }
+   }
+  },
+  {
+   "type": "compaction/prune",
+   "data": {}
+  },
+  {
+   "type": "tool/result",
+   "data": {
+    "message": {
+     "toolCallId": "call_00_4zkG2TdOj54amTuSy4L77615",
+     "isError": false
+    }
+   }
+  },
+  {
+   "type": "assistant/message",
+   "data": {
+    "usage": {
+     "inputTokens": 963,
+     "outputTokens": 275,
+     "totalTokens": 112854,
+     "cacheReadTokens": 111616
+    }
+   }
+  },
+  {
+   "type": "tool/call",
+   "data": {
+    "name": "run_code",
+    "callId": "call_00_7ZT9iZMYN9YFXvhXU7gY2517"
+   }
+  },
+  {
+   "type": "tool/ptc-dispatch",
+   "data": {
+    "name": "read",
+    "isError": false
+   }
+  },
+  {
+   "type": "tool/result",
+   "data": {
+    "message": {
+     "toolCallId": "call_00_7ZT9iZMYN9YFXvhXU7gY2517",
+     "isError": false
+    }
+   }
+  },
+  {
+   "type": "assistant/message",
+   "data": {
+    "usage": {
+     "inputTokens": 2468,
+     "outputTokens": 452,
+     "totalTokens": 115560,
+     "cacheReadTokens": 112640
+    }
+   }
+  },
+  {
+   "type": "tool/call",
+   "data": {
+    "name": "run_code",
+    "callId": "call_00_YTrwpVvgM5ufo0NDeO1e8577"
+   }
+  },
+  {
+   "type": "tool/ptc-dispatch",
+   "data": {
+    "name": "read",
+    "isError": false
+   }
+  },
+  {
+   "type": "tool/result",
+   "data": {
+    "message": {
+     "toolCallId": "call_00_YTrwpVvgM5ufo0NDeO1e8577",
+     "isError": false
+    }
+   }
+  },
+  {
+   "type": "assistant/message",
+   "data": {
+    "usage": {
+     "inputTokens": 3675,
+     "outputTokens": 251,
+     "totalTokens": 119126,
+     "cacheReadTokens": 115200
+    }
+   }
+  },
+  {
+   "type": "tool/call",
+   "data": {
+    "name": "run_code",
+    "callId": "call_00_t7P79Wn3WbeUnMR51nUF4962"
+   }
+  },
+  {
+   "type": "tool/ptc-dispatch",
+   "data": {
+    "name": "read",
+    "isError": false
+   }
+  },
+  {
+   "type": "tool/result",
+   "data": {
+    "message": {
+     "toolCallId": "call_00_t7P79Wn3WbeUnMR51nUF4962",
+     "isError": false
+    }
+   }
+  },
+  {
+   "type": "assistant/message",
+   "data": {
+    "usage": {
+     "inputTokens": 2457,
+     "outputTokens": 558,
+     "totalTokens": 121863,
+     "cacheReadTokens": 118848
+    }
+   }
+  },
+  {
+   "type": "tool/call",
+   "data": {
+    "name": "run_code",
+    "callId": "call_00_AO4JHuTFe8WC6QdCOEEA6075"
+   }
+  },
+  {
+   "type": "tool/ptc-dispatch",
+   "data": {
+    "name": "read",
+    "isError": false
+   }
+  },
+  {
+   "type": "tool/ptc-dispatch",
+   "data": {
+    "name": "read",
+    "isError": false
+   }
+  },
+  {
+   "type": "tool/ptc-dispatch",
+   "data": {
+    "name": "read",
+    "isError": false
+   }
+  },
+  {
+   "type": "tool/ptc-dispatch",
+   "data": {
+    "name": "read",
+    "isError": false
+   }
+  },
+  {
+   "type": "tool/result",
+   "data": {
+    "message": {
+     "toolCallId": "call_00_AO4JHuTFe8WC6QdCOEEA6075",
+     "isError": false
+    }
+   }
+  },
+  {
+   "type": "assistant/message",
+   "data": {
+    "usage": {
+     "inputTokens": 10557,
+     "outputTokens": 505,
+     "totalTokens": 132918,
+     "cacheReadTokens": 121856
+    }
+   }
+  },
+  {
+   "type": "tool/call",
+   "data": {
+    "name": "run_code",
+    "callId": "call_00_maN84qkWqWfGeFiUvvTW7350"
+   }
+  },
+  {
+   "type": "tool/ptc-dispatch",
+   "data": {
+    "name": "grep",
+    "isError": true
+   }
+  },
+  {
+   "type": "tool/result",
+   "data": {
+    "message": {
+     "toolCallId": "call_00_maN84qkWqWfGeFiUvvTW7350",
+     "isError": true
+    }
+   }
+  },
+  {
+   "type": "assistant/message",
+   "data": {
+    "usage": {
+     "inputTokens": 544,
+     "outputTokens": 495,
+     "totalTokens": 133647,
+     "cacheReadTokens": 132608
+    }
+   }
+  },
+  {
+   "type": "tool/call",
+   "data": {
+    "name": "run_code",
+    "callId": "call_00_stwVtUSPTz4Nx7bbDFzZ2644"
+   }
+  },
+  {
+   "type": "tool/ptc-dispatch",
+   "data": {
+    "name": "read",
+    "isError": false
+   }
+  },
+  {
+   "type": "tool/ptc-dispatch",
+   "data": {
+    "name": "read",
+    "isError": false
+   }
+  },
+  {
+   "type": "tool/ptc-dispatch",
+   "data": {
+    "name": "read",
+    "isError": false
+   }
+  },
+  {
+   "type": "tool/result",
+   "data": {
+    "message": {
+     "toolCallId": "call_00_stwVtUSPTz4Nx7bbDFzZ2644",
+     "isError": false
+    }
+   }
+  },
+  {
+   "type": "assistant/message",
+   "data": {
+    "usage": {
+     "inputTokens": 638,
+     "outputTokens": 277,
+     "totalTokens": 134035,
+     "cacheReadTokens": 133120
+    }
+   }
+  },
+  {
+   "type": "tool/call",
+   "data": {
+    "name": "run_code",
+    "callId": "call_00_4dQ9F4y2xPEr6fBP7OKD6638"
+   }
+  },
+  {
+   "type": "tool/ptc-dispatch",
+   "data": {
+    "name": "read",
+    "isError": false
+   }
+  },
+  {
+   "type": "tool/ptc-dispatch",
+   "data": {
+    "name": "read",
+    "isError": false
+   }
+  },
+  {
+   "type": "tool/result",
+   "data": {
+    "message": {
+     "toolCallId": "call_00_4dQ9F4y2xPEr6fBP7OKD6638",
+     "isError": false
+    }
+   }
+  },
+  {
+   "type": "assistant/message",
+   "data": {
+    "usage": {
+     "inputTokens": 3388,
+     "outputTokens": 272,
+     "totalTokens": 137356,
+     "cacheReadTokens": 133696
+    }
+   }
+  },
+  {
+   "type": "tool/call",
+   "data": {
+    "name": "run_code",
+    "callId": "call_00_evBIUCUxS3XcCvZGL8fw7042"
+   }
+  },
+  {
+   "type": "tool/ptc-dispatch",
+   "data": {
+    "name": "read",
+    "isError": false
+   }
+  },
+  {
+   "type": "tool/result",
+   "data": {
+    "message": {
+     "toolCallId": "call_00_evBIUCUxS3XcCvZGL8fw7042",
+     "isError": false
+    }
+   }
+  },
+  {
+   "type": "assistant/message",
+   "data": {
+    "usage": {
+     "inputTokens": 335,
+     "outputTokens": 142,
+     "totalTokens": 137693,
+     "cacheReadTokens": 137216
+    }
+   }
+  },
+  {
+   "type": "tool/call",
+   "data": {
+    "name": "run_code",
+    "callId": "call_00_vMor2cUYvtytlMCLiLhi1048"
+   }
+  },
+  {
+   "type": "tool/ptc-dispatch",
+   "data": {
+    "name": "read",
+    "isError": false
+   }
+  },
+  {
+   "type": "tool/result",
+   "data": {
+    "message": {
+     "toolCallId": "call_00_vMor2cUYvtytlMCLiLhi1048",
+     "isError": false
+    }
+   }
+  },
+  {
+   "type": "assistant/message",
+   "data": {
+    "usage": {
+     "inputTokens": 2305,
+     "outputTokens": 529,
+     "totalTokens": 140370,
+     "cacheReadTokens": 137536
+    }
+   }
+  },
+  {
+   "type": "tool/call",
+   "data": {
+    "name": "run_code",
+    "callId": "call_00_BBFCxtLE5CmNE9c591xA8360"
+   }
+  },
+  {
+   "type": "tool/ptc-dispatch",
+   "data": {
+    "name": "glob",
+    "isError": true
+   }
+  },
+  {
+   "type": "tool/ptc-dispatch",
+   "data": {
+    "name": "glob",
+    "isError": true
+   }
+  },
+  {
+   "type": "tool/result",
+   "data": {
+    "message": {
+     "toolCallId": "call_00_BBFCxtLE5CmNE9c591xA8360",
+     "isError": false
+    }
+   }
+  },
+  {
+   "type": "assistant/message",
+   "data": {
+    "usage": {
+     "inputTokens": 334,
+     "outputTokens": 507,
+     "totalTokens": 141129,
+     "cacheReadTokens": 140288
+    }
+   }
+  },
+  {
+   "type": "tool/call",
+   "data": {
+    "name": "run_code",
+    "callId": "call_00_Ujp8GtpLxmNJPQ9ZLj7j8387"
+   }
+  },
+  {
+   "type": "tool/ptc-dispatch",
+   "data": {
+    "name": "sessions_search",
+    "isError": false
+   }
+  },
+  {
+   "type": "tool/ptc-dispatch",
+   "data": {
+    "name": "sessions_search",
+    "isError": false
+   }
+  },
+  {
+   "type": "tool/ptc-dispatch",
+   "data": {
+    "name": "sessions_search",
+    "isError": false
+   }
+  },
+  {
+   "type": "tool/ptc-dispatch",
+   "data": {
+    "name": "sessions_search",
+    "isError": false
+   }
+  },
+  {
+   "type": "tool/ptc-dispatch",
+   "data": {
+    "name": "sessions_search",
+    "isError": false
+   }
+  },
+  {
+   "type": "tool/ptc-dispatch",
+   "data": {
+    "name": "sessions_search",
+    "isError": false
+   }
+  },
+  {
+   "type": "tool/ptc-dispatch",
+   "data": {
+    "name": "sessions_search",
+    "isError": false
+   }
+  },
+  {
+   "type": "tool/ptc-dispatch",
+   "data": {
+    "name": "sessions_search",
+    "isError": false
+   }
+  },
+  {
+   "type": "tool/ptc-dispatch",
+   "data": {
+    "name": "sessions_search",
+    "isError": false
+   }
+  },
+  {
+   "type": "tool/ptc-dispatch",
+   "data": {
+    "name": "sessions_search",
+    "isError": false
+   }
+  },
+  {
+   "type": "tool/ptc-dispatch",
+   "data": {
+    "name": "sessions_search",
+    "isError": false
+   }
+  },
+  {
+   "type": "tool/ptc-dispatch",
+   "data": {
+    "name": "sessions_search",
+    "isError": false
+   }
+  },
+  {
+   "type": "tool/ptc-dispatch",
+   "data": {
+    "name": "sessions_search",
+    "isError": false
+   }
+  },
+  {
+   "type": "tool/result",
+   "data": {
+    "message": {
+     "toolCallId": "call_00_Ujp8GtpLxmNJPQ9ZLj7j8387",
+     "isError": false
+    }
+   }
+  },
+  {
+   "type": "assistant/message",
+   "data": {
+    "usage": {
+     "inputTokens": 3147,
+     "outputTokens": 251,
+     "totalTokens": 144198,
+     "cacheReadTokens": 140800
+    }
+   }
+  },
+  {
+   "type": "tool/call",
+   "data": {
+    "name": "run_code",
+    "callId": "call_00_YOtYk1TkwBDZ0uRgjFGJ0259"
+   }
+  },
+  {
+   "type": "tool/ptc-dispatch",
+   "data": {
+    "name": "sessions_read",
+    "isError": false
+   }
+  },
+  {
+   "type": "tool/result",
+   "data": {
+    "message": {
+     "toolCallId": "call_00_YOtYk1TkwBDZ0uRgjFGJ0259",
+     "isError": false
+    }
+   }
+  },
+  {
+   "type": "assistant/message",
+   "data": {
+    "usage": {
+     "inputTokens": 11131,
+     "outputTokens": 1162,
+     "totalTokens": 156229,
+     "cacheReadTokens": 143936
+    }
+   }
+  },
+  {
+   "type": "tool/call",
+   "data": {
+    "name": "run_code",
+    "callId": "call_00_yTlcXZk1tBcyyCxtRqs50013"
+   }
+  },
+  {
+   "type": "tool/ptc-dispatch",
+   "data": {
+    "name": "read",
+    "isError": false
+   }
+  },
+  {
+   "type": "tool/ptc-dispatch",
+   "data": {
+    "name": "read",
+    "isError": false
+   }
+  },
+  {
+   "type": "tool/ptc-dispatch",
+   "data": {
+    "name": "read",
+    "isError": false
+   }
+  },
+  {
+   "type": "tool/result",
+   "data": {
+    "message": {
+     "toolCallId": "call_00_yTlcXZk1tBcyyCxtRqs50013",
+     "isError": false
+    }
+   }
+  },
+  {
+   "type": "assistant/message",
+   "data": {
+    "usage": {
+     "inputTokens": 3422,
+     "outputTokens": 278,
+     "totalTokens": 159860,
+     "cacheReadTokens": 156160
+    }
+   }
+  },
+  {
+   "type": "tool/call",
+   "data": {
+    "name": "run_code",
+    "callId": "call_00_Zzuj5PngfnZ97k4RYEIP1422"
+   }
+  },
+  {
+   "type": "tool/ptc-dispatch",
+   "data": {
+    "name": "read",
+    "isError": false
+   }
+  },
+  {
+   "type": "tool/ptc-dispatch",
+   "data": {
+    "name": "read",
+    "isError": false
+   }
+  },
+  {
+   "type": "tool/ptc-dispatch",
+   "data": {
+    "name": "read",
+    "isError": true
+   }
+  },
+  {
+   "type": "tool/ptc-dispatch",
+   "data": {
+    "name": "read",
+    "isError": true
+   }
+  },
+  {
+   "type": "tool/result",
+   "data": {
+    "message": {
+     "toolCallId": "call_00_Zzuj5PngfnZ97k4RYEIP1422",
+     "isError": false
+    }
+   }
+  },
+  {
+   "type": "assistant/message",
+   "data": {
+    "usage": {
+     "inputTokens": 245,
+     "outputTokens": 255,
+     "totalTokens": 160244,
+     "cacheReadTokens": 159744
+    }
+   }
+  },
+  {
+   "type": "tool/call",
+   "data": {
+    "name": "run_code",
+    "callId": "call_00_Fneou9bmzhjyf4Q1AShx0171"
+   }
+  },
+  {
+   "type": "tool/ptc-dispatch",
+   "data": {
+    "name": "read",
+    "isError": false
+   }
+  },
+  {
+   "type": "tool/result",
+   "data": {
+    "message": {
+     "toolCallId": "call_00_Fneou9bmzhjyf4Q1AShx0171",
+     "isError": false
+    }
+   }
+  },
+  {
+   "type": "assistant/message",
+   "data": {
+    "usage": {
+     "inputTokens": 1252,
+     "outputTokens": 192,
+     "totalTokens": 161380,
+     "cacheReadTokens": 159936
+    }
+   }
+  },
+  {
+   "type": "tool/call",
+   "data": {
+    "name": "run_code",
+    "callId": "call_00_2zK3iD58gE05UO7profb2610"
+   }
+  },
+  {
+   "type": "tool/ptc-dispatch",
+   "data": {
+    "name": "read",
+    "isError": false
+   }
+  },
+  {
+   "type": "tool/ptc-dispatch",
+   "data": {
+    "name": "read",
+    "isError": false
+   }
+  },
+  {
+   "type": "tool/result",
+   "data": {
+    "message": {
+     "toolCallId": "call_00_2zK3iD58gE05UO7profb2610",
+     "isError": false
+    }
+   }
+  },
+  {
+   "type": "assistant/message",
+   "data": {
+    "usage": {
+     "inputTokens": 2987,
+     "outputTokens": 2449,
+     "totalTokens": 166716,
+     "cacheReadTokens": 161280
+    }
+   }
+  },
+  {
+   "type": "tool/call",
+   "data": {
+    "name": "run_code",
+    "callId": "call_00_IXHXH9BR9yFlUNEJiEAv1692"
+   }
+  },
+  {
+   "type": "tool/ptc-dispatch",
+   "data": {
+    "name": "read",
+    "isError": false
+   }
+  },
+  {
+   "type": "tool/ptc-dispatch",
+   "data": {
+    "name": "read",
+    "isError": false
+   }
+  },
+  {
+   "type": "tool/result",
+   "data": {
+    "message": {
+     "toolCallId": "call_00_IXHXH9BR9yFlUNEJiEAv1692",
+     "isError": false
+    }
+   }
+  },
+  {
+   "type": "assistant/message",
+   "data": {
+    "usage": {
+     "inputTokens": 810,
+     "outputTokens": 490,
+     "totalTokens": 167700,
+     "cacheReadTokens": 166400
+    }
+   }
+  },
+  {
+   "type": "tool/call",
+   "data": {
+    "name": "run_code",
+    "callId": "call_00_uXlLzCSzSAzsmFC5xD6H3270"
+   }
+  },
+  {
+   "type": "tool/ptc-dispatch",
+   "data": {
+    "name": "grep",
+    "isError": false
+   }
+  },
+  {
+   "type": "tool/result",
+   "data": {
+    "message": {
+     "toolCallId": "call_00_uXlLzCSzSAzsmFC5xD6H3270",
+     "isError": false
+    }
+   }
+  },
+  {
+   "type": "assistant/message",
+   "data": {
+    "usage": {
+     "inputTokens": 608,
+     "outputTokens": 339,
+     "totalTokens": 168371,
+     "cacheReadTokens": 167424
+    }
+   }
+  },
+  {
+   "type": "tool/call",
+   "data": {
+    "name": "run_code",
+    "callId": "call_00_JIEB2biuLl9bcD47FvRl7279"
+   }
+  },
+  {
+   "type": "tool/ptc-dispatch",
+   "data": {
+    "name": "read",
+    "isError": false
+   }
+  },
+  {
+   "type": "tool/ptc-dispatch",
+   "data": {
+    "name": "read",
+    "isError": false
+   }
+  },
+  {
+   "type": "tool/ptc-dispatch",
+   "data": {
+    "name": "read",
+    "isError": false
+   }
+  },
+  {
+   "type": "tool/result",
+   "data": {
+    "message": {
+     "toolCallId": "call_00_JIEB2biuLl9bcD47FvRl7279",
+     "isError": false
+    }
+   }
+  },
+  {
+   "type": "assistant/message",
+   "data": {
+    "usage": {
+     "inputTokens": 3692,
+     "outputTokens": 605,
+     "totalTokens": 172297,
+     "cacheReadTokens": 168000
+    }
+   }
+  },
+  {
+   "type": "tool/call",
+   "data": {
+    "name": "run_code",
+    "callId": "call_00_yNAECAFo2eKJwVJttbfq9875"
+   }
+  },
+  {
+   "type": "tool/ptc-dispatch",
+   "data": {
+    "name": "read",
+    "isError": false
+   }
+  },
+  {
+   "type": "tool/ptc-dispatch",
+   "data": {
+    "name": "read",
+    "isError": false
+   }
+  },
+  {
+   "type": "tool/result",
+   "data": {
+    "message": {
+     "toolCallId": "call_00_yNAECAFo2eKJwVJttbfq9875",
+     "isError": false
+    }
+   }
+  },
+  {
+   "type": "assistant/message",
+   "data": {
+    "usage": {
+     "inputTokens": 300,
+     "outputTokens": 311,
+     "totalTokens": 172643,
+     "cacheReadTokens": 172032
+    }
+   }
+  },
+  {
+   "type": "tool/call",
+   "data": {
+    "name": "run_code",
+    "callId": "call_00_7f0Wwv5mLDSbeUZCm2IJ9588"
+   }
+  },
+  {
+   "type": "tool/ptc-dispatch",
+   "data": {
+    "name": "read",
+    "isError": false
+   }
+  },
+  {
+   "type": "tool/result",
+   "data": {
+    "message": {
+     "toolCallId": "call_00_7f0Wwv5mLDSbeUZCm2IJ9588",
+     "isError": false
+    }
+   }
+  },
+  {
+   "type": "assistant/message",
+   "data": {
+    "usage": {
+     "inputTokens": 2794,
+     "outputTokens": 519,
+     "totalTokens": 175857,
+     "cacheReadTokens": 172544
+    }
+   }
+  },
+  {
+   "type": "tool/call",
+   "data": {
+    "name": "run_code",
+    "callId": "call_00_L7L5gwcKaAylaqfooLnn6688"
+   }
+  },
+  {
+   "type": "tool/ptc-dispatch",
+   "data": {
+    "name": "read",
+    "isError": false
+   }
+  },
+  {
+   "type": "tool/result",
+   "data": {
+    "message": {
+     "toolCallId": "call_00_L7L5gwcKaAylaqfooLnn6688",
+     "isError": false
+    }
+   }
+  },
+  {
+   "type": "assistant/message",
+   "data": {
+    "usage": {
+     "inputTokens": 412,
+     "outputTokens": 145,
+     "totalTokens": 176173,
+     "cacheReadTokens": 175616
+    }
+   }
+  },
+  {
+   "type": "tool/call",
+   "data": {
+    "name": "run_code",
+    "callId": "call_00_G6dGIU7mRG3pxDUkX7sm5829"
+   }
+  },
+  {
+   "type": "tool/ptc-dispatch",
+   "data": {
+    "name": "read",
+    "isError": false
+   }
+  },
+  {
+   "type": "tool/result",
+   "data": {
+    "message": {
+     "toolCallId": "call_00_G6dGIU7mRG3pxDUkX7sm5829",
+     "isError": false
+    }
+   }
+  },
+  {
+   "type": "assistant/message",
+   "data": {
+    "usage": {
+     "inputTokens": 1113,
+     "outputTokens": 812,
+     "totalTokens": 178053,
+     "cacheReadTokens": 176128
+    }
+   }
+  },
+  {
+   "type": "tool/call",
+   "data": {
+    "name": "run_code",
+    "callId": "call_00_gMIQdAFXcvKcC5qcwYV40971"
+   }
+  },
+  {
+   "type": "tool/ptc-dispatch",
+   "data": {
+    "name": "read",
+    "isError": false
+   }
+  },
+  {
+   "type": "tool/ptc-dispatch",
+   "data": {
+    "name": "read",
+    "isError": false
+   }
+  },
+  {
+   "type": "tool/ptc-dispatch",
+   "data": {
+    "name": "read",
+    "isError": true
+   }
+  },
+  {
+   "type": "tool/ptc-dispatch",
+   "data": {
+    "name": "read",
+    "isError": true
+   }
+  },
+  {
+   "type": "tool/ptc-dispatch",
+   "data": {
+    "name": "read",
+    "isError": true
+   }
+  },
+  {
+   "type": "tool/ptc-dispatch",
+   "data": {
+    "name": "read",
+    "isError": true
+   }
+  },
+  {
+   "type": "tool/ptc-dispatch",
+   "data": {
+    "name": "read",
+    "isError": false
+   }
+  },
+  {
+   "type": "tool/ptc-dispatch",
+   "data": {
+    "name": "read",
+    "isError": true
+   }
+  },
+  {
+   "type": "tool/result",
+   "data": {
+    "message": {
+     "toolCallId": "call_00_gMIQdAFXcvKcC5qcwYV40971",
+     "isError": false
+    }
+   }
+  },
+  {
+   "type": "assistant/message",
+   "data": {
+    "usage": {
+     "inputTokens": 494,
+     "outputTokens": 228,
+     "totalTokens": 178386,
+     "cacheReadTokens": 177664
+    }
+   }
+  },
+  {
+   "type": "tool/call",
+   "data": {
+    "name": "run_code",
+    "callId": "call_00_5E1zHWFUOsRCkvaS9JFN4643"
+   }
+  },
+  {
+   "type": "tool/ptc-dispatch",
+   "data": {
+    "name": "read",
+    "isError": false
+   }
+  },
+  {
+   "type": "tool/ptc-dispatch",
+   "data": {
+    "name": "read",
+    "isError": false
+   }
+  },
+  {
+   "type": "tool/result",
+   "data": {
+    "message": {
+     "toolCallId": "call_00_5E1zHWFUOsRCkvaS9JFN4643",
+     "isError": false
+    }
+   }
+  },
+  {
+   "type": "assistant/message",
+   "data": {
+    "usage": {
+     "inputTokens": 538,
+     "outputTokens": 230,
+     "totalTokens": 178944,
+     "cacheReadTokens": 178176
+    }
+   }
+  },
+  {
+   "type": "tool/call",
+   "data": {
+    "name": "run_code",
+    "callId": "call_00_E24qInT4HK5O9vnbBCMr3015"
+   }
+  },
+  {
+   "type": "tool/ptc-dispatch",
+   "data": {
+    "name": "read",
+    "isError": false
+   }
+  },
+  {
+   "type": "tool/ptc-dispatch",
+   "data": {
+    "name": "read",
+    "isError": true
+   }
+  },
+  {
+   "type": "tool/ptc-dispatch",
+   "data": {
+    "name": "read",
+    "isError": true
+   }
+  },
+  {
+   "type": "tool/ptc-dispatch",
+   "data": {
+    "name": "read",
+    "isError": false
+   }
+  },
+  {
+   "type": "tool/result",
+   "data": {
+    "message": {
+     "toolCallId": "call_00_E24qInT4HK5O9vnbBCMr3015",
+     "isError": false
+    }
+   }
+  },
+  {
+   "type": "assistant/message",
+   "data": {
+    "usage": {
+     "inputTokens": 296,
+     "outputTokens": 224,
+     "totalTokens": 179208,
+     "cacheReadTokens": 178688
+    }
+   }
+  },
+  {
+   "type": "tool/call",
+   "data": {
+    "name": "run_code",
+    "callId": "call_00_bTulIIwuDB1uoGmSAIX87693"
+   }
+  },
+  {
+   "type": "tool/ptc-dispatch",
+   "data": {
+    "name": "read",
+    "isError": false
+   }
+  },
+  {
+   "type": "tool/result",
+   "data": {
+    "message": {
+     "toolCallId": "call_00_bTulIIwuDB1uoGmSAIX87693",
+     "isError": false
+    }
+   }
+  },
+  {
+   "type": "assistant/message",
+   "data": {
+    "usage": {
+     "inputTokens": 298,
+     "outputTokens": 280,
+     "totalTokens": 179778,
+     "cacheReadTokens": 179200
+    }
+   }
+  },
+  {
+   "type": "tool/call",
+   "data": {
+    "name": "run_code",
+    "callId": "call_00_y1Co7zWo68Tv1nCKsYs83038"
+   }
+  },
+  {
+   "type": "tool/ptc-dispatch",
+   "data": {
+    "name": "read",
+    "isError": false
+   }
+  },
+  {
+   "type": "tool/result",
+   "data": {
+    "message": {
+     "toolCallId": "call_00_y1Co7zWo68Tv1nCKsYs83038",
+     "isError": false
+    }
+   }
+  },
+  {
+   "type": "assistant/message",
+   "data": {
+    "usage": {
+     "inputTokens": 1971,
+     "outputTokens": 2458,
+     "totalTokens": 184141,
+     "cacheReadTokens": 179712
+    }
+   }
+  },
+  {
+   "type": "tool/call",
+   "data": {
+    "name": "run_code",
+    "callId": "call_00_Tnxt9ix8ahVczwzEliFf1716"
+   }
+  },
+  {
+   "type": "tool/ptc-dispatch",
+   "data": {
+    "name": "grep",
+    "isError": false
+   }
+  },
+  {
+   "type": "tool/ptc-dispatch",
+   "data": {
+    "name": "sessions_read",
+    "isError": false
+   }
+  },
+  {
+   "type": "tool/result",
+   "data": {
+    "message": {
+     "toolCallId": "call_00_Tnxt9ix8ahVczwzEliFf1716",
+     "isError": true
+    }
+   }
+  },
+  {
+   "type": "assistant/message",
+   "data": {
+    "usage": {
+     "inputTokens": 1477,
+     "outputTokens": 1725,
+     "totalTokens": 187010,
+     "cacheReadTokens": 183808
+    }
+   }
+  },
+  {
+   "type": "tool/call",
+   "data": {
+    "name": "run_code",
+    "callId": "call_00_IpoeBMzCLXVwYL8ObXb26840"
+   }
+  },
+  {
+   "type": "tool/ptc-dispatch",
+   "data": {
+    "name": "read",
+    "isError": false
+   }
+  },
+  {
+   "type": "tool/result",
+   "data": {
+    "message": {
+     "toolCallId": "call_00_IpoeBMzCLXVwYL8ObXb26840",
+     "isError": false
+    }
+   }
+  },
+  {
+   "type": "assistant/message",
+   "data": {
+    "usage": {
+     "inputTokens": 489,
+     "outputTokens": 2234,
+     "totalTokens": 189603,
+     "cacheReadTokens": 186880
+    }
+   }
+  },
+  {
+   "type": "tool/call",
+   "data": {
+    "name": "run_code",
+    "callId": "call_00_V2nIsKRjDJy7XsjaVOAS1645"
+   }
+  },
+  {
+   "type": "tool/ptc-dispatch",
+   "data": {
+    "name": "sessions_read",
+    "isError": false
+   }
+  },
+  {
+   "type": "tool/result",
+   "data": {
+    "message": {
+     "toolCallId": "call_00_V2nIsKRjDJy7XsjaVOAS1645",
+     "isError": false
+    }
+   }
+  },
+  {
+   "type": "assistant/message",
+   "data": {
+    "usage": {
+     "inputTokens": 669,
+     "outputTokens": 3138,
+     "totalTokens": 193247,
+     "cacheReadTokens": 189440
+    }
+   }
+  },
+  {
+   "type": "turn/end",
+   "data": {
+    "turn": 2
+   }
+  },
+  {
+   "type": "turn/start",
+   "data": {
+    "turn": 3
+   }
+  },
+  {
+   "type": "assistant/message",
+   "data": {
+    "usage": {
+     "inputTokens": 663,
+     "outputTokens": 524,
+     "totalTokens": 194211,
+     "cacheReadTokens": 193024
+    }
+   }
+  },
+  {
+   "type": "tool/call",
+   "data": {
+    "name": "run_code",
+    "callId": "call_00_yqENR1oy0hdu4ouu3oVa2582"
+   }
+  },
+  {
+   "type": "tool/ptc-dispatch",
+   "data": {
+    "name": "read",
+    "isError": false
+   }
+  },
+  {
+   "type": "tool/ptc-dispatch",
+   "data": {
+    "name": "read",
+    "isError": false
+   }
+  },
+  {
+   "type": "tool/ptc-dispatch",
+   "data": {
+    "name": "read",
+    "isError": false
+   }
+  },
+  {
+   "type": "tool/ptc-dispatch",
+   "data": {
+    "name": "read",
+    "isError": false
+   }
+  },
+  {
+   "type": "tool/ptc-dispatch",
+   "data": {
+    "name": "read",
+    "isError": false
+   }
+  },
+  {
+   "type": "tool/ptc-dispatch",
+   "data": {
+    "name": "read",
+    "isError": false
+   }
+  },
+  {
+   "type": "tool/ptc-dispatch",
+   "data": {
+    "name": "read",
+    "isError": false
+   }
+  },
+  {
+   "type": "tool/ptc-dispatch",
+   "data": {
+    "name": "read",
+    "isError": false
+   }
+  },
+  {
+   "type": "tool/ptc-dispatch",
+   "data": {
+    "name": "read",
+    "isError": false
+   }
+  },
+  {
+   "type": "tool/ptc-dispatch",
+   "data": {
+    "name": "read",
+    "isError": false
+   }
+  },
+  {
+   "type": "tool/ptc-dispatch",
+   "data": {
+    "name": "sessions_read",
+    "isError": false
+   }
+  },
+  {
+   "type": "tool/result",
+   "data": {
+    "message": {
+     "toolCallId": "call_00_yqENR1oy0hdu4ouu3oVa2582",
+     "isError": false
+    }
+   }
+  },
+  {
+   "type": "assistant/message",
+   "data": {
+    "usage": {
+     "inputTokens": 3125,
+     "outputTokens": 6085,
+     "totalTokens": 203258,
+     "cacheReadTokens": 194048
+    }
+   }
+  },
+  {
+   "type": "turn/end",
+   "data": {
+    "turn": 3
+   }
+  },
+  {
+   "type": "turn/start",
+   "data": {
+    "turn": 4
+   }
+  },
+  {
+   "type": "assistant/message",
+   "data": {
+    "usage": {
+     "inputTokens": 1329,
+     "outputTokens": 2011,
+     "totalTokens": 206092,
+     "cacheReadTokens": 202752
+    }
+   }
+  },
+  {
+   "type": "tool/call",
+   "data": {
+    "name": "run_code",
+    "callId": "call_00_5JEu4EWhKfoGC9aIx8hQ1637"
+   }
+  },
+  {
+   "type": "tool/ptc-dispatch",
+   "data": {
+    "name": "web_search",
+    "isError": false
+   }
+  },
+  {
+   "type": "tool/result",
+   "data": {
+    "message": {
+     "toolCallId": "call_00_5JEu4EWhKfoGC9aIx8hQ1637",
+     "isError": false
+    }
+   }
+  },
+  {
+   "type": "assistant/message",
+   "data": {
+    "usage": {
+     "inputTokens": 2853,
+     "outputTokens": 527,
+     "totalTokens": 209204,
+     "cacheReadTokens": 205824
+    }
+   }
+  },
+  {
+   "type": "tool/call",
+   "data": {
+    "name": "run_code",
+    "callId": "call_00_ikpV3aOYh5JlxBHzKMDt8482"
+   }
+  },
+  {
+   "type": "tool/ptc-dispatch",
+   "data": {
+    "name": "web_search",
+    "isError": false
+   }
+  },
+  {
+   "type": "tool/result",
+   "data": {
+    "message": {
+     "toolCallId": "call_00_ikpV3aOYh5JlxBHzKMDt8482",
+     "isError": false
+    }
+   }
+  },
+  {
+   "type": "assistant/message",
+   "data": {
+    "usage": {
+     "inputTokens": 1821,
+     "outputTokens": 673,
+     "totalTokens": 211390,
+     "cacheReadTokens": 208896
+    }
+   }
+  },
+  {
+   "type": "tool/call",
+   "data": {
+    "name": "run_code",
+    "callId": "call_00_Xlp38nB7F1zX5wb0HFXZ6552"
+   }
+  },
+  {
+   "type": "tool/ptc-dispatch",
+   "data": {
+    "name": "web_fetch",
+    "isError": false
+   }
+  },
+  {
+   "type": "tool/ptc-dispatch",
+   "data": {
+    "name": "web_fetch",
+    "isError": false
+   }
+  },
+  {
+   "type": "tool/ptc-dispatch",
+   "data": {
+    "name": "web_fetch",
+    "isError": false
+   }
+  },
+  {
+   "type": "tool/ptc-dispatch",
+   "data": {
+    "name": "web_fetch",
+    "isError": false
+   }
+  },
+  {
+   "type": "tool/ptc-dispatch",
+   "data": {
+    "name": "web_fetch",
+    "isError": false
+   }
+  },
+  {
+   "type": "tool/ptc-dispatch",
+   "data": {
+    "name": "web_fetch",
+    "isError": false
+   }
+  },
+  {
+   "type": "tool/result",
+   "data": {
+    "message": {
+     "toolCallId": "call_00_Xlp38nB7F1zX5wb0HFXZ6552",
+     "isError": false
+    }
+   }
+  },
+  {
+   "type": "assistant/message",
+   "data": {
+    "usage": {
+     "inputTokens": 7322,
+     "outputTokens": 607,
+     "totalTokens": 218873,
+     "cacheReadTokens": 210944
+    }
+   }
+  },
+  {
+   "type": "tool/call",
+   "data": {
+    "name": "run_code",
+    "callId": "call_00_Ua95LE9zfxKxp6BcrW9O4543"
+   }
+  },
+  {
+   "type": "tool/ptc-dispatch",
+   "data": {
+    "name": "web_search",
+    "isError": false
+   }
+  },
+  {
+   "type": "tool/result",
+   "data": {
+    "message": {
+     "toolCallId": "call_00_Ua95LE9zfxKxp6BcrW9O4543",
+     "isError": false
+    }
+   }
+  },
+  {
+   "type": "assistant/message",
+   "data": {
+    "usage": {
+     "inputTokens": 1541,
+     "outputTokens": 1296,
+     "totalTokens": 221461,
+     "cacheReadTokens": 218624
+    }
+   }
+  },
+  {
+   "type": "tool/call",
+   "data": {
+    "name": "run_code",
+    "callId": "call_00_fsOt8zv4xMazw4r0gNII3034"
+   }
+  },
+  {
+   "type": "tool/ptc-dispatch",
+   "data": {
+    "name": "web_fetch",
+    "isError": false
+   }
+  },
+  {
+   "type": "tool/ptc-dispatch",
+   "data": {
+    "name": "web_fetch",
+    "isError": false
+   }
+  },
+  {
+   "type": "tool/ptc-dispatch",
+   "data": {
+    "name": "web_fetch",
+    "isError": false
+   }
+  },
+  {
+   "type": "tool/ptc-dispatch",
+   "data": {
+    "name": "web_fetch",
+    "isError": false
+   }
+  },
+  {
+   "type": "tool/ptc-dispatch",
+   "data": {
+    "name": "web_fetch",
+    "isError": false
+   }
+  },
+  {
+   "type": "tool/ptc-dispatch",
+   "data": {
+    "name": "web_fetch",
+    "isError": false
+   }
+  },
+  {
+   "type": "tool/result",
+   "data": {
+    "message": {
+     "toolCallId": "call_00_fsOt8zv4xMazw4r0gNII3034",
+     "isError": false
+    }
+   }
+  },
+  {
+   "type": "assistant/message",
+   "data": {
+    "usage": {
+     "inputTokens": 3631,
+     "outputTokens": 1357,
+     "totalTokens": 226172,
+     "cacheReadTokens": 221184
+    }
+   }
+  },
+  {
+   "type": "tool/call",
+   "data": {
+    "name": "run_code",
+    "callId": "call_00_3bBXvJiv2FFEWsFTzTXQ1627"
+   }
+  },
+  {
+   "type": "tool/ptc-dispatch",
+   "data": {
+    "name": "web_search",
+    "isError": false
+   }
+  },
+  {
+   "type": "tool/result",
+   "data": {
+    "message": {
+     "toolCallId": "call_00_3bBXvJiv2FFEWsFTzTXQ1627",
+     "isError": false
+    }
+   }
+  },
+  {
+   "type": "assistant/message",
+   "data": {
+    "usage": {
+     "inputTokens": 1831,
+     "outputTokens": 697,
+     "totalTokens": 228320,
+     "cacheReadTokens": 225792
+    }
+   }
+  },
+  {
+   "type": "tool/call",
+   "data": {
+    "name": "run_code",
+    "callId": "call_00_TqOYE7EkaJ7HjZd86PIr3027"
+   }
+  },
+  {
+   "type": "tool/ptc-dispatch",
+   "data": {
+    "name": "web_fetch",
+    "isError": false
+   }
+  },
+  {
+   "type": "tool/ptc-dispatch",
+   "data": {
+    "name": "web_fetch",
+    "isError": false
+   }
+  },
+  {
+   "type": "tool/ptc-dispatch",
+   "data": {
+    "name": "web_fetch",
+    "isError": false
+   }
+  },
+  {
+   "type": "tool/ptc-dispatch",
+   "data": {
+    "name": "web_fetch",
+    "isError": true
+   }
+  },
+  {
+   "type": "tool/ptc-dispatch",
+   "data": {
+    "name": "web_fetch",
+    "isError": true
+   }
+  },
+  {
+   "type": "tool/result",
+   "data": {
+    "message": {
+     "toolCallId": "call_00_TqOYE7EkaJ7HjZd86PIr3027",
+     "isError": false
+    }
+   }
+  },
+  {
+   "type": "assistant/message",
+   "data": {
+    "usage": {
+     "inputTokens": 2841,
+     "outputTokens": 485,
+     "totalTokens": 231166,
+     "cacheReadTokens": 227840
+    }
+   }
+  },
+  {
+   "type": "tool/call",
+   "data": {
+    "name": "run_code",
+    "callId": "call_00_hggBjL0UnVyFZThbKvjP8226"
+   }
+  },
+  {
+   "type": "tool/ptc-dispatch",
+   "data": {
+    "name": "web_search",
+    "isError": false
+   }
+  },
+  {
+   "type": "tool/result",
+   "data": {
+    "message": {
+     "toolCallId": "call_00_hggBjL0UnVyFZThbKvjP8226",
+     "isError": false
+    }
+   }
+  },
+  {
+   "type": "assistant/message",
+   "data": {
+    "usage": {
+     "inputTokens": 1717,
+     "outputTokens": 544,
+     "totalTokens": 233173,
+     "cacheReadTokens": 230912
+    }
+   }
+  },
+  {
+   "type": "tool/call",
+   "data": {
+    "name": "run_code",
+    "callId": "call_00_IBvJn3ydpqKgoH5rMC4h9108"
+   }
+  },
+  {
+   "type": "tool/ptc-dispatch",
+   "data": {
+    "name": "web_fetch",
+    "isError": true
+   }
+  },
+  {
+   "type": "tool/ptc-dispatch",
+   "data": {
+    "name": "web_fetch",
+    "isError": true
+   }
+  },
+  {
+   "type": "tool/ptc-dispatch",
+   "data": {
+    "name": "web_fetch",
+    "isError": true
+   }
+  },
+  {
+   "type": "tool/result",
+   "data": {
+    "message": {
+     "toolCallId": "call_00_IBvJn3ydpqKgoH5rMC4h9108",
+     "isError": false
+    }
+   }
+  },
+  {
+   "type": "assistant/message",
+   "data": {
+    "usage": {
+     "inputTokens": 348,
+     "outputTokens": 498,
+     "totalTokens": 233806,
+     "cacheReadTokens": 232960
+    }
+   }
+  },
+  {
+   "type": "tool/call",
+   "data": {
+    "name": "run_code",
+    "callId": "call_00_PESMNGFy2NcOmlbV7djj1134"
+   }
+  },
+  {
+   "type": "tool/ptc-dispatch",
+   "data": {
+    "name": "web_search",
+    "isError": false
+   }
+  },
+  {
+   "type": "tool/result",
+   "data": {
+    "message": {
+     "toolCallId": "call_00_PESMNGFy2NcOmlbV7djj1134",
+     "isError": false
+    }
+   }
+  },
+  {
+   "type": "assistant/message",
+   "data": {
+    "usage": {
+     "inputTokens": 1916,
+     "outputTokens": 800,
+     "totalTokens": 236188,
+     "cacheReadTokens": 233472
+    }
+   }
+  },
+  {
+   "type": "tool/call",
+   "data": {
+    "name": "run_code",
+    "callId": "call_00_VMHdIJ6EJf68GY7muufm8189"
+   }
+  },
+  {
+   "type": "tool/ptc-dispatch",
+   "data": {
+    "name": "web_fetch",
+    "isError": true
+   }
+  },
+  {
+   "type": "tool/ptc-dispatch",
+   "data": {
+    "name": "web_search",
+    "isError": false
+   }
+  },
+  {
+   "type": "tool/result",
+   "data": {
+    "message": {
+     "toolCallId": "call_00_VMHdIJ6EJf68GY7muufm8189",
+     "isError": false
+    }
+   }
+  },
+  {
+   "type": "assistant/message",
+   "data": {
+    "usage": {
+     "inputTokens": 1860,
+     "outputTokens": 380,
+     "totalTokens": 238272,
+     "cacheReadTokens": 236032
+    }
+   }
+  },
+  {
+   "type": "tool/call",
+   "data": {
+    "name": "run_code",
+    "callId": "call_00_X6Rqfxs8gyf7YphChCrj0032"
+   }
+  },
+  {
+   "type": "tool/ptc-dispatch",
+   "data": {
+    "name": "web_search",
+    "isError": false
+   }
+  },
+  {
+   "type": "tool/result",
+   "data": {
+    "message": {
+     "toolCallId": "call_00_X6Rqfxs8gyf7YphChCrj0032",
+     "isError": false
+    }
+   }
+  },
+  {
+   "type": "assistant/message",
+   "data": {
+    "usage": {
+     "inputTokens": 1842,
+     "outputTokens": 437,
+     "totalTokens": 240359,
+     "cacheReadTokens": 238080
+    }
+   }
+  },
+  {
+   "type": "tool/call",
+   "data": {
+    "name": "run_code",
+    "callId": "call_00_EGCIP1pBCsz43lCPO1hR6377"
+   }
+  },
+  {
+   "type": "tool/ptc-dispatch",
+   "data": {
+    "name": "web_fetch",
+    "isError": true
+   }
+  },
+  {
+   "type": "tool/result",
+   "data": {
+    "message": {
+     "toolCallId": "call_00_EGCIP1pBCsz43lCPO1hR6377",
+     "isError": false
+    }
+   }
+  },
+  {
+   "type": "assistant/message",
+   "data": {
+    "usage": {
+     "inputTokens": 262,
+     "outputTokens": 191,
+     "totalTokens": 240581,
+     "cacheReadTokens": 240128
+    }
+   }
+  },
+  {
+   "type": "tool/call",
+   "data": {
+    "name": "run_code",
+    "callId": "call_00_qAdB4jcZwcXWHEtuSMsO3509"
+   }
+  },
+  {
+   "type": "tool/ptc-dispatch",
+   "data": {
+    "name": "web_search",
+    "isError": false
+   }
+  },
+  {
+   "type": "tool/result",
+   "data": {
+    "message": {
+     "toolCallId": "call_00_qAdB4jcZwcXWHEtuSMsO3509",
+     "isError": false
+    }
+   }
+  },
+  {
+   "type": "assistant/message",
+   "data": {
+    "usage": {
+     "inputTokens": 1806,
+     "outputTokens": 3592,
+     "totalTokens": 245782,
+     "cacheReadTokens": 240384
+    }
+   }
+  },
+  {
+   "type": "tool/call",
+   "data": {
+    "name": "run_code",
+    "callId": "call_00_HIa09WAZzeQrlh18mN8x8576"
+   }
+  },
+  {
+   "type": "tool/ptc-dispatch",
+   "data": {
+    "name": "web_search",
+    "isError": false
+   }
+  },
+  {
+   "type": "tool/result",
+   "data": {
+    "message": {
+     "toolCallId": "call_00_HIa09WAZzeQrlh18mN8x8576",
+     "isError": false
+    }
+   }
+  },
+  {
+   "type": "assistant/message",
+   "data": {
+    "usage": {
+     "inputTokens": 1434,
+     "outputTokens": 9874,
+     "totalTokens": 257068,
+     "cacheReadTokens": 245760
+    }
+   }
+  },
+  {
+   "type": "tool/call",
+   "data": {
+    "name": "run_code",
+    "callId": "call_00_ZTaSJlQUILdslAkPuFLC6931"
+   }
+  },
+  {
+   "type": "tool/ptc-dispatch",
+   "data": {
+    "name": "write",
+    "isError": true
+   }
+  },
+  {
+   "type": "tool/result",
+   "data": {
+    "message": {
+     "toolCallId": "call_00_ZTaSJlQUILdslAkPuFLC6931",
+     "isError": true
+    }
+   }
+  },
+  {
+   "type": "assistant/message",
+   "data": {
+    "usage": {
+     "inputTokens": 289,
+     "outputTokens": 5200,
+     "totalTokens": 262513,
+     "cacheReadTokens": 257024
+    }
+   }
+  },
+  {
+   "type": "turn/end",
+   "data": {
+    "turn": 4
+   }
+  }
+ ]
+}

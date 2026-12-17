@@ -14,7 +14,13 @@ function loadClient() {
   const React = {
     createElement(type, props, ...children) { return { type, props: props ?? {}, children } },
   }
+  const logs = []
   const sandbox = {
+    console: {
+      log: (...a) => logs.push(['log', a]),
+      warn: (...a) => logs.push(['warn', a]),
+      error: (...a) => logs.push(['error', a]),
+    },
     window: {
       __ModuleLoader__: {
         load(entry) { loaded = entry },
@@ -28,7 +34,7 @@ function loadClient() {
     if (id === 'react') return React
     throw new Error('unexpected require ' + id)
   })
-  return { exports, React }
+  return { exports, React, logs }
 }
 
 test('client module registers a session-panel section and locale dictionaries', () => {
@@ -98,12 +104,16 @@ test('TokenSection renders rows for a populated projection and nothing when empt
   assert.equal(captured({ t: (k) => k, useProjection: () => ({ usageCalls: 0, toolCalls: 0, turns: 0 }) }), null)
 })
 
-test('client registration failures are caught and logged, not thrown', () => {
-  const { exports } = loadClient()
+test('client registration failure is a documented console-only degradation: caught, logged, panel not registered', () => {
+  const { exports, logs } = loadClient()
+  let attempts = 0
   const ctx = {
     effect(fn) { return fn() },
     locale: { register() { return () => {} }, bind() { return (k) => k } },
-    slots: { inject(name, fn) { return fn() }, register() { throw new Error('boom') } },
+    slots: { inject(name, fn) { return fn() }, register() { attempts++; throw new Error('boom') } },
   }
-  assert.doesNotThrow(() => exports.apply(ctx))
+  assert.doesNotThrow(() => exports.apply(ctx), 'must not break the module loader')
+  assert.equal(attempts, 1, 'registration was attempted and failed')
+  assert.ok(logs.some(([level]) => level === 'error'), 'failure logged at error level (DevTools console only)')
+  // panel stays absent and the user UI shows nothing: documented console-only degradation
 })

@@ -50,3 +50,260 @@
 - 测试：34/34 通过（新增 4 个 progress 用例 + manifest 配置/关键词断言）。
 - 虚拟 DSH 实测（独立 home + bundle 副本，副本中 progressEverySteps 暂调为 1 以便触发；真实源码仍为 5；模型 zzz/claude-haiku-5-5）：会话 session-e8416702-5bf8-43a2-acf1-88c21f81852a 在 t1s1 仅 reasoning + run_code 工具调用（无可见文本）后，于 21:58:11 自动注入一条新的 runtime-context 用户消息（1349 字符，末尾追加『You started this turn with 1 tool steps and no visible text. Before your next tool call, tell the user in one sentence what you are doing and why, in the user's language. Honor an explicit request for silence.』），全日志 reminder 注入次数 = 1；随后模型继续第 2 步工具调用且遵守了测试消息里的保持静默要求（未被打断）。该会话读取文件用的 run_code 因虚拟环境已知的 windows-acl grantWrite 沙箱错误（Win32 5）失败，故本轮未完成文件读取（环境问题，不是提醒导致）。
 - 同一虚拟 DSH 中另一无工具 Coding 会话 session-8fb873d4-f9be-4e81-bd0b-6903bf03f8c4 正常完成：outcome=idle，回复 OK。
+
+## v7：禁止以通过换正确（反暗伤护栏）
+
+- 依据：用户担忧「agent 为了让代码运行而把 bug 隐藏、留下暗伤」。现有 persona 只有 Prove it works（验证要真实），缺「不得以通过换正确」的负面约束。
+- 改动（纯文本，focus.js 未动、maxOutputTokens/progressEverySteps 不变）：persona 新增 ① No silent success 负面清单（吞异常/空 catch、删/放宽断言、跳测试、桩/no-op、静默降级、sleep/重试/超时掩盖）+ 保留 catch 的三要素申报（捕什么/为何不上抛/失败后行为）；② Prove it works 并入红→绿（旧代码失败、新代码通过的检查，两者都展示；新测试反向自检：改错实现必须变红）；③ Report facts 并入三行交代（改了/没改/已知风险与未验证）。
+- 预算：其余段落无损精简，去缩进正文 4,014 → 3,997 字符（≤4,000）；全部既有断言短语保留。preset 描述加「红绿验证反暗伤」。
+- 测试：node --test --test-isolation=none test/ → 34/34。focus 的 manifest/persona 用例新增 12 条护栏断言（四类禁令 + 掩盖症状 + 申报三要素 + 红绿两条 + 三行交代），长度断言改为对去缩进正文判 ≤4,000（原为含缩进 <4800）。
+- 未验证/限制：本轮无运行时行为变化，未做虚拟 DSH 冒烟；护栏对真实 Coding 会话的实际约束效果（是否减少吞异常/假绿）需后续在真实会话观察。真实 profile 需重启 DSH 后使用 v7。
+
+## 维护加固（T78 / T79 / T80，2026-12-17）
+
+来源：会话 session-4a8cd7ce 的只读审查与复核任务书；详见 docs/MAINTENANCE.md 与 docs/AI-CODING-RISKS-REPORT.md。
+
+- T78：修 4 处统计暗伤——run_code 内外层重复计数（拆 ptcCalls）、cacheReadTokens:null 误判 0%（改 typeof==='number'→n/a）、pendingCalls 中断累积（turn/end 清理）、client 注册失败静默（console.error+声明降级）。红→绿回归。
+- T79：落盘整改综述（AI-CODING-RISKS-REPORT.md，原文提取）；新增 config-drift 守卫 + 真实会话事件 fixture 回放测试（test/fixtures/real-events.json，304 事件，来自 session-4a8cd7ce）。
+- T80：拆 toolErrors/ptcErrors（外层失败 4 / 内层失败 21，不再混计 25）；config-drift 守卫升级三方比对（persona vs focus.js 默认 vs yml coding-focus.config）；client 降级明确为 console-only（用户 UI 仍静默，仅 DevTools 可见）；README/VERIFICATION/MAINTENANCE 口径同步。
+- 测试：node --test --test-isolation=none test/ → 43/43。fixture 回放：toolCalls=53、ptcCalls=131、toolErrors=4、ptcErrors=21、pendingCalls={}；旧 checkpoint（无 ptcCalls/ptcErrors）仍过 assertState 且 viewOf 不抛。
+- 未验证/限制：只有单测/回放证据，未真实会话验证显示效果与 v7 护栏效果；真实 profile 需重启 DSH 生效。更广 P0（受保护测试/CI、diff 门禁、独立 reviewer、安全扫描、沙箱）与按会话覆盖 config 的漂移、硬编码清单升级失效，仍未实现（见 MAINTENANCE.md）。
+
+## v7.1：评审结论前逐条回读源码（2026-12-17）
+
+- 依据：0d3248d8（Coding 预设）评审 STM32 固件时把 `motor_coast()` 误报为未复位 `dir_state`，而 `motor.c:108` 明确复位了它（文件 12-02 后未改）；Deep PTC 与 PTC 均未犯此错。
+- 改动（纯文本）：persona Code review 条款加 「verify each cited definition/line against source before reporting」；其余处无损精简，去缩进正文 3,997 → 3,999 字符（≤4,000），既有断言短语全保留。focus.test 新增对应断言。
+- 测试：node --test --test-isolation=none test/ → 43/43。
+- 未验证/限制：纯文案改动，实际减少误报的效果需真实评审会话观察；真实 profile 需重启 DSH 后生效。
+
+## v7.2：审阅协议（2026-12-17）
+
+- 依据：同源三会话对比（ddbcfb69 Deep PTC / 0d3248d8 Coding / 80edaa8e PTC，同一截图、deepseek-v4.1-flash high）。turn 实际时长 14.1 / 22.9 / 26.6 min；总 token 5.82M / 2.01M / 6.33M；报告 9,861 / 3,881 / 6,975 字。Coding 21.5/22.9 min 为模型生成，7 个重步（各 156–215s、21k–30k output）占约 20 分钟且反复 re-derive；深度上缺逐文件结论与触发路径结构。
+- 改动（纯文本）：persona Code review → 审阅协议：规划→批读→findings ledger→不重复推演→一次综合解析；逐文件一行结论；finding 含触发路径/后果/修法/static-vs-needs-runtime-test；查历史 review/fix 文档防重复上报；deliberation 从简。
+- 预算：正文 3,999→4,431 字符，测试上限 4,000→4,500（理由：协议增 ~110 tokens/请求，预期省一个重步）；focus.test 新增 8 条协议断言。
+- 测试：node --test --test-isolation=none test/ → 43/43。
+- 未验证/限制：尚未重跑真实任务验证提速与提深效果；provider 每 token 生成速度与 reasoningEffort 不由预设控制，本轮未改动；真实 profile 需重启 DSH 后生效。
+
+## V7.2 真实会话验证（2026-12-17，session-e4d44096）
+
+- 重启后重跑同一 STM32 审查任务，v7.2 生效（system prompt 含 findings ledger）。实际任务时长 8.7 min（旧 Coding 22.9、Deep PTC 14.1）；输出 103,536（−40%）；总 token 2.50M（+25%，步数 27→37）；工具错误 0；14 条 P0/P1/P2 finding，旧 motor_coast 误报未再现。
+- 7 重步各 156–215s→42–71s、单步输出 21k–30k→10k–18k；重步总时长 20.2→6.2 min。
+- 抽查核实：#1 PWM 预装载、#2 非锁存 fault 静默拦单轮命令（新发现，main.c:967-979 属实）、#3 HardFault、#11 main_v1.c/目录差异、#12 双构建产物、#13 12 次 lroundf/tick、#14 iwdg_init 位置——均成立，未见误报。
+- 保留：截图字节不同（72,776 vs 58,914）但 main.c/motor.c SHA-256 一致；重步速率 ~140→~226 token/s 含 provider 波动；总 token +25% 因步数增多。逐文件结论表仅部分做到。
+
+## v7.3：逐文件结论表硬要求 + 强合批（2026-12-17）
+
+- persona Code review：one-line verdict → End with a file-to-verdict table covering every requested file；large parallel batches → batch reads and checks into few large run_code calls。
+- 正文 4,431→4,470（≤4,500）；focus.test 更新两条断言，其余保留；43/43。
+- 未验证：v7.3 效果未重跑；需重启后对比逐文件表覆盖与步数/总 token。未改 focus.js/profile。
+
+## v7.4 + code-review skill（2026-12-17）
+
+- 依据：审查会话 seq984/993。v7.3 三条 P0 误报（UART_TX_RETRY_MS 注释、g_calibrated 未置位、mpu6050_bus_name 无实现）均被源码证伪，且正确代码在上下文、模型中途推对、终审写反；非 pruner 截断。时长差主要为 provider 吞吐波动。
+- persona v7.4：删 never re-derive settled points；Code review 改准确率核心（逐字引用/无问题合法/禁编造/编译需真实输出/只编号确认项/终审 P0/P1 证伪）+ 指向 code-review skill。正文 4470→4430≤4500。
+- 新增 skills/code-review/SKILL.md（四段工作流+ledger+深度清单+skeptic 证伪+证据硬规则）与 verify-quotes.mjs（checkFindings 纯函数+CLI，quote 逐字核对，fail 即 exit 1）。customSkillDirs resolve bundle package.json 已实测可解析，仅 Coding 加载。
+- 测试：focus.test persona 断言改 v7.4 + 负向断言；新增 review-skill.test.mjs 5 项。48/48。CLI 自测：真 quote PASS、假 quote FAIL、exit=1。
+- 未验证：skill 实际加载与并行/skeptic/quote 的真实准确率/速度效果需重启后重跑（建议同题 3 次 + ground-truth）。未改 focus.js/profile，未重启宿主。
+
+## 子 agent 委派硬默认（2026-12-17）
+
+现象：旧 Coding/v7.2/v7.3 甚至 Deep PTC 四个会话 subagent 调用均为 0——「按需派」没生效。核实：subagent/subagent_fork 工具可用（未被 focus.js deny、预设已配 spawn/fork），根因是 persona 委派措辞为许可式/条件式（For X, delegate…），模型默认自己串行。
+
+改动：persona 委派改硬默认——Delegate by DEFAULT, not on request: >=3 files, a broad search, independent modules, or a full audit -> split into parallel subagents (subagent / subagent_fork) first; do not read it all yourself in the main thread。保留 tight brief/追踪到完成/核验产物/interrupt_agent。正文 4430→4483（≤4500）。focus.test 委派断言同步更新+新增硬默认/触发断言；48/48。
+
+权衡与限制：并行子 agent 可能增总 token，换墙钟时间与深度（各子 agent 上下文小、更专注）。委派是模型决策，无机械强制手段，本次为 prompt 硬化；实际是否自动派需重启后真实会话验证（看 subagent 调用数）。未改 focus.js deny/subagent 配置/profile，未重启宿主。
+
+## v7.5 提速（2026-12-17）
+
+依据 session-28418611（v7.4 自动委派首跑）：主线约 76 tok/s、5 子 agent 输出合计 628k、主线等待时重复深读（cache 2.84M→5.40M）、单账号吞吐被 6 路摊薄（聚合约 575，仅单流 2.3 倍）。对 10 文件审查，串行 v7.2（8.7min）反而比并行快。结论：过度委派 + 开放式子 agent 输出 + 主线重复劳动 = 慢且贵。
+
+- persona v7.5 委派：Delegate only when it pays——只在 >=12 文件或 >=6 模块的大且可并行任务才派；最多 2-3 个子 agent、每个输出封顶为 JSON findings（无长文）；较小任务主线自己做不派；不重读子 agent 范围、等待时只 merge/plan 不深读、批读、不反复轮询。正文 4483→4490（≤4500）。
+- code-review skill：Stage1 先判规模（<=~10 文件主线做不派；大审查最多 2-3 子 agent、硬输出上限 JSON findings ≤~12 条无长文）；Stage2 主线不重读子 agent 文件/不等待时深读 HAL/反汇编，只合并+跨模块+验证 P0/P1、不轮询；保留 skeptic 证伪与 quote 校验仅对 P0/P1。
+- 测试：focus.test 委派断言改 v7.5；review-skill.test 新增 6 条提速守卫断言（小任务不派/最多2-3/JSON封顶/无长文/不重复深读/不轮询）。node --test → 48/48。
+- 未改 focus.js 行为/subagent 预设配置/profile；未重启宿主。
+- 未验证：提速效果需重启后重跑同一任务对比（墙钟/输出 token/总 token/误报）。预期：10 文件审查回到主线串行（约 v7.2 量级），大任务才少量并行。
+
+## v7.6 快且准（2026-12-17）
+
+依据同一 STM32 审查任务的四版实测（fail/false 以我们逐条源码核实的为准）：
+
+| 版本 | 墙钟 | 输出 tok | 总 tok | 真 bug 召回 | 误报 |
+|---|---|---|---|---|---|
+| 旧 Coding 0d3248d8 | 22.9min | 173k | 2.01M | TX绕过、PWM预装载、mpu6050声明、syscalls | 1（motor_coast） |
+| v7.2 e4d44096 | **8.7min** | **103.5k** | 2.50M | PWM预装载、非锁存fault拦单轮、HardFault、mpu6050声明、syscalls | 0 |
+| v7.3 25fc659a | 15.1min | 112k | 1.60M | PID抗饱和、运行中dir/encdir/cpr、NaN、syscalls 等 | **3 假 P0/P1**（UART_TX_RETRY_MS 注释、g_calibrated、bus_name） |
+| v7.4 28418611 | 21.4min（+5 子agent） | 主线 85k + 子agent 556k+ | >15M（18min 时） | — | — |
+| v7.5 cf5cb645 | 60.3min（含 33min provider 挂起：idle timeout 300s + 502；实际 ~27min） | 320k | 6.26M | 仅 P2 预装载 + P3；**漏 TX绕过/HardFault/非锁存fault** | 0 |
+
+结论：v7.2 是当前最快且召回最好的点；v7.5 靠 79 次 pwsh + 全量核验做到零误报，却更慢且召回反而下降。精度靠证据规则保住，召回靠针对高发 bug 类型的检查清单，而不是靠更重的全流程核验。
+
+改动：
+- persona v7.6 Code review：明确 **fast default: one agent; no subagents <=~12 files**；**Verify only what you report; skip git history/toolchain**；保留 verbatim quote/无问题合法/禁编造/编译需真实输出/只编号确认项/终审 P0/P1 证伪/文件-结论表。总 4500（上限 4500）。
+- code-review skill 重写为 **Default fast workflow (3 passes, no delegation)**：①1-2 步批量准备（读目标文件+快速看 review_fix 文档，不查 git 历史/备份/工具链）② **高命中清单**（Guards & bypasses / ISR vs main loop / Hardware register semantics / Failures & state machines / Numeric / Contracts），含「被守卫的写入 + 别处直接写 = bug」专项 ③ 廉价核验（ledger + verify-quotes 跑一次；只对 P0/P1 回读证伪，默认不派 skeptic）→ 报告。**Optional deep mode** 仅用户明确要 exhaustive 或 ≥~12 文件/≥6 模块才启用（≤2-3 子 agent、JSON 封顶、独立 skeptic）；证据硬规则全保留。
+- 测试：focus.test 新增 fast default/verify-only 断言；review-skill.test 新增默认快审/高命中清单/深审可选断言；48/48。
+- 未改 focus.js/profile，未重启宿主；不改 subagent 预设。
+- 未验证：v7.6 效果需重启后重跑同一截图任务对比（目标：对齐 v7.2 量级 ~10-15min、输出≤~110k、关键真 bug 尽量召回、0 假 P0/P1）。provider 请求挂起（33min）不可控。
+
+## V7.6 真实会话验证（session-a38cd77c，2026-12-17）
+
+- turn 19:56:04→20:04:46 = **8.7 min**（与 v7.2 相同）；35 步；输出 108,074；未缓存输入 160,280；缓存读 3,424,128；总 3,692,482；0 错误 / 0 重试 / 0 子 agent（10 文件走快审默认正确）。
+- 报告 6,266 字，含 11 行逐文件结论表；未发现假 P0/P1。
+- 抓到的真问题：P1-1 PWM 预装载使换向消隐失效；P2-1 solo_open_duty 不清闭环 target_rpm/step 状态；P2-2 mpu6050.h 4 个未实现声明；syscalls/sysmem 未参与构建且有 NULL 回调陷阱；HardFault/Error_Handler 未先停电机；栈 0x800 偏小；PID 抗饱和可改进；motor_brake 死代码；注释漂移。
+- 仍漏：遥测 TX 绕过（telemetry_task 直调 uart_write）与非锁存 fault 拦单轮命令——两点都是「守卫/门控被另一路径绕过」类，促成 v7.7。
+- 代价：总 token 3.69M 比 v7.2 的 2.50M 高约 48%（cache 读 3.42M vs 2.30M；输出 108k vs 103.5k）；仍低于 v7.5 的 6.26M。skill 被重复加载 7 次（code-review/stm32-workflow），小浪费。
+
+## 2026-12-17 v7.7：快审末尾加必做 Bypass pass（补守卫绕过类漏报）
+
+- code-review skill：新增 **「### 3. Bypass pass (one step, mandatory)」**（原核验节改编号 4）——列出读到的每个守卫/门控（TX 退避、any-fault→stop-all 门控、fault latch、IMU freshness、pause/resume、lock/timeout）；对每个守卫保护的资源 R **grep 全部 caller/writer**（不止 guarded wrapper：直接低层写、ISR、telemetry/task、init、error callback、其它命令）；检查「全局门控由逐实例 flags 推导时，单实例命令只清自身标志、下一拍又被全局关掉却回显 OK」模式；命中成为带触发路径的候选 finding，无命中则在报告 checked-no-issue 写一行 `guard: <name> -> only guarded writer <path>`。
+- persona：review 条款加「end with the guard-bypass pass」；删去 persona 里可省的 priority/strengths/unverified 短语（skill 报告节仍保留），总长 4500→4491。
+- 测试：focus.test 新增 guard-bypass 断言；review-skill.test 新增 Bypass pass 步骤/全 writer 核对/单实例命令/guard 记录行断言；48/48。
+- 未改 focus.js/profile，未重启宿主；**v7.7 效果未重跑验证**（目标：保持 8-9min、零假 P0/P1，并补回 TX 绕过与非锁存 fault 两条）。
+
+## V7.7 真实会话验证（session-6c74eda1，2026-12-17）
+
+> 注意：本轮条件与之前不同——`deepseek-account / deepseek-flash / reasoningEffort: low`（之前各轮为 `workbuddy / deepseek-v4.1-flash / high`）。因此提升不能单独归因于 v7.7 persona/skill；要验证 v7.7 需回到同一模型同 effort 重跑。
+
+- turn 20:12:10→20:16:13 = **4.0 min**；26 步；输出 47,903；未缓存输入 110,822；缓存读 2,121,728；总 2,280,453；0 重试。
+- 错误 6 次：一个 run_code 批量读 `motor_control/Core/Src/syscalls.c`/`sysmem.c` 不存在（该目录没有，实际在 build/Core）+ 2 个 stat aborted + 外层失败；重试后恢复，未影响报告。
+- 报告 5,178 字 + 逐文件结论表；声明 9 条引用经 `verify-quotes.mjs` 校验 9/9 通过——工具日志确认脚本运行（`.scratch/review_ledger.json`）且输出 PASS 行，属实。
+- 抓到：P1-1 PWM 预装载换向消隐无效；**P2-1 非锁存 fault 拦单轮命令（v7.6 漏，本轮补回）**；**P2-2 telemetry_task 绕过 TX 卡死退避（v7.6 漏，本轮补回）**；建议项 HardFault 未先关 PWM、IWDG 启动晚、死代码、weak `__io_putchar` 陷阱等。
+- 漏：`mpu6050.h` 4 个未实现声明、`solo_open_duty` 不清旧 target/step（两条 v7.6 有）；PID 抗饱和被判「无确认问题」。无假 P0/P1。
+
+## 多模型对照记录规范（后续会配多种模型）
+
+不同 provider/模型的墙钟与 token 不可直接横向比较（同一 workbuddy 单流也会在 ~135–260 tok/s 间波动，并出现过 33 分钟请求挂起）。跨模型对照必须记全配置与表现，判定「模型适配如何」时看误报数、已知真 bug 召回、合规性（是否加载 skill、是否执行 Bypass pass/quote 校验），不只看字数或报告长度。
+
+测试规范：
+- 每轮记录：日期、session、provider/model、reasoningEffort、maxTokens、墙钟、步数、输出/总 token、工具错误/重试、报告字数、命中真 bug、误报 P0/P1。
+- 验证 persona/skill 改动：固定模型+effort+同题重跑；一次只改一个变量。v7.7 与 v7.6 的模型/effort 不同，属混淆变量，不能算 v7.7 的单独收益。
+- 换模型调优时先测新模型的指令遵循（是否加载 code-review skill、是否跑 Bypass pass 与 quote 校验）；不合规的模型可能需要更短更直接的 persona/skill 文案。
+
+### 对照表（同一 STM32 审查任务；召回/误报以对源码核实为准）
+
+| 版本 | session | provider / model / effort | 墙钟 | 步数 | 输出 tok | 总 tok | 错误/重试 | 命中真 bug | 误报 P0/P1 |
+|---|---|---|---|---|---|---|---|---|---|
+| 旧 Coding | 0d3248d8 | workbuddy / deepseek-v4.1-flash / high | 22.9min | 27 | 173,011 | 2.01M | 0/0 | TX绕过、PWM预装载、mpu6050×4、syscalls 等 | 1（motor_coast） |
+| v7.2 | e4d44096 | workbuddy / deepseek-v4.1-flash / high | 8.7min | 37 | 103,536 | 2.50M | 0/0 | PWM预装载、非锁存fault、HardFault、mpu6050×4、syscalls 等 | 0 |
+| v7.3 | 25fc659a | workbuddy / deepseek-v4.1-flash / high | 15.1min | 27 | 112,088 | 1.60M | 0/0 | PID、运行中dir/encdir/cpr、NaN、syscalls 等 | 3 假 P0/P1 |
+| v7.4 | 28418611 | workbuddy / deepseek-v4.1-flash / high | 21.4min（5 子agent） | 58 | 主线 85k + 子agent 556k+ | >15M（18min 快照） | 0/0 | 未逐条评估 | — |
+| v7.5 | cf5cb645 | workbuddy / deepseek-v4.1-flash / high | 60.3min（含 33min provider 挂起；实际 ~27min） | 56 | 320,138 | 6.26M | 0/0 | 仅 P2 预装载 + P3；漏 TX绕过、非锁存fault、HardFault | 0 |
+| v7.6 | a38cd77c | workbuddy / deepseek-v4.1-flash / high | 8.7min | 35 | 108,074 | 3.69M | 0/0 | PWM预装载、solo_open_duty、mpu6050×4、syscalls、HardFault、栈、PID、死代码；漏 TX绕过、非锁存fault | 0 |
+| **v7.7** | 6c74eda1 | **deepseek-account / deepseek-flash / low** | **4.0min** | 26 | **47,903** | 2.28M | 6/0（已恢复） | PWM预装载、**非锁存fault**、**TX绕过**、HardFault、IWDG、死代码、weak钩子；漏 mpu6050×4、solo_open_duty | 0 |
+
+已知真 bug 基准（供后续多模型评测）：遥测 TX 绕过、PWM 预装载、非锁存 fault 拦单轮、HardFault/Error_Handler 未先停电机、`mpu6050.h` 4 个未实现声明、`solo_open_duty` 不清旧 target/step、PID 抗饱和、运行中 dir/encdir/cpr、syscalls/sysmem 未链接、NaN 输入；已知陷阱（不是 bug）：`motor_coast` 已复位 dir_state、`UART_TX_RETRY_MS` 注释正常、`g_calibrated` 已置位、`mpu6050_bus_name` 已实现。
+
+## 2026-12-17 v7.8（pstack）：triage.mjs 机械检查 + 跨模型 P0/P1 skeptic
+
+pstack 来源（用户指明的网上资料）：<https://github.com/poteto/plugins/tree/main/pstack/skills>
+- 当前 persona 的骨架直接来自它：principle-guard-the-context-window、principle-laziness-protocol、principle-prove-it-works、principle-fix-root-causes、principle-sequence-verifiable-units（「Guard the context window / Laziness protocol / Prove it works / Fix root causes / Verifiable units」）。委派阈值按我们实测偏离了它的「大块内容路由给 subagent」——单账号并行会摊薄吞吐。
+- 本轮按 `principle-encode-lessons-in-structure`（把重复教训固化为脚本/运行时检查，而非更多文字）新增机械脚本；按 `interrogate`（多模型对抗评审，模型多样性暴露盲点）在可选深审里加入跨模型 skeptic。
+
+### 新增 skills/code-review/triage.mjs（零依赖 Node ESM，C/C++）
+`node <skill dir>/triage.mjs <dir-or-file>... [--limit N] [--json]` 输出三节确定性**提示**（非 findings，需核实）：
+- A. header 声明但没有任何 .c/.h 定义的函数（契约缺口）；
+- B. 被 ≥2 个不同函数写入的 `g_*` 全局变量（共享状态/门控候选，列每个写者与行号）；
+- C. 被 ≥2 个不同函数调用的项目内函数（低层 writer/门控候选，列定义处与各调用方行号）。
+导出 `analyze()` / `formatReport()` 供测试直接 import（子进程在测试沙箱被 EPERM，不再 spawn）。默认 limit 60，路径按公共根缩短，每项最多列 5 个写者/调用方。
+
+**在真实工程只读试跑**（`motor_control/Core/Src` + `Core/Inc`，18 个文件，默认输出 11,213 字符）：
+- A=4：`mpu6050_last_ack/id/addr/bus`（`Inc/mpu6050.h:31-34`）——v7.6 曾漏掉的契约缺口现在机械可见；
+- B=29：如 `g_enabled` 7 个写者（all_stop / fault_stop_all / all_enable / set_open_duty / set_speed / control_tick / +1）、`g_imu_ok` 3、`g_uart_tx_stalled` 仅 1 写者未入 B；
+- C=49：如 `uart_write` 2 个调用者 `uart_printf(Src/main.c:360)` 与 `telemetry_task(Src/main.c:1323)`——TX 绕过类的线索直接列出；`wheel_coast` 4 个调用者含 `solo_open_duty`。
+局限（如实）：正则/花括号级 C 解析而非编译器前端；只跟踪 `g_*` 全局；多调用者只统计 .c 中定义的函数；会包含未参与构建的文件（本次 `Src` 下有 `main_v1.c`，使部分计数含它）；宏/函数指针可能误判。永远先核实再用。
+
+### SKILL.md 接入
+- Prep 第一步：先跑 `triage.mjs`，A/B/C 作为候选线索喂给高命中清单与 Bypass pass；非 C 项目或脚本跑不了时手动 grep 等价检查。
+- Bypass pass：从 triage 的 B（多写者）与 C（多调用者）出发，确认脚本列出的写者/调用者，并补上脚本看不见的（file-local/static、宏、HAL 回调、未构建文件）。
+- 可选深审（用户明确要 exhaustive 或 ≥~12 文件/≥6 模块）：skeptic 子代理若宿主支持 provider/model 参数，使用与作者**不同的模型**（interrogate）；跨模型一致=更高置信，仅对 P0/P1 做、不铺开到所有 finding。
+- persona 未改（仍 4,491 ≤ 4,500）；fast default、证据硬规则、quote 校验全保留。
+
+### 测试与状态
+- 新增 `test/triage.test.mjs`（5 项：A/B/C 检出、行号、注释/字符串不误报、不误报单写者/同函数多写/已定义与 inline、确定性）；`review-skill.test` 新增 triage/interrogate 断言。
+- `node --test --test-isolation=none test/` → **53/53**。
+- 未改 focus.js/profile，未重启宿主；未做真实会话重跑（v7.8 为首个带机械前置提示的版本，是否有助速度/召回需重启后同题验证）。
+
+## 2026-12-17 V7.8 实测（session-4778ef9d）+ v7.9：triage 逐条裁定、RMW 同寄存器证据、接受设计不算 bug
+
+### V7.8 实测（workbuddy / deepseek-v4.1-flash / low）
+- 9.2 min（20:36:06→20:45:19）；53 步；输出 99,587；未缓存输入 126,985；缓存读 4,538,368；总 4,764,940；4 内层 + 2 外层工具错误（读 motor_control 下不存在的 syscalls/sysmem、rg 不存在路径；已恢复），0 重试。
+- `triage.mjs` 于 20:45:00 成功执行（18 文件，A=4 mpu6050_last_*、B=29、C=49，输出含 uart_write 的两个调用者 uart_printf / telemetry_task(Src/main.c:1323)）；A 组 4 条进入报告第 6 条建议。
+- **问题 1（假 P1）**：报告主推 P1「软件 I2C 对 GPIOB CRL/CRH 的 RMW 与 TIM6 写 PB0 竞争」。核查源码：`mpu6050.c:62/75` 确实 RMW CRL/CRH，但 TIM6 ISR 里 `motor_set_duty()` 写 PB0 用的是 HAL_GPIO_WritePin → BSRR/BRR（`motor.c:87-95`），不碰 CRL/CRH；运行时改 CRL/CRH 的只有 mpu6050.c，软 I2C 只在主循环调用。BSRR 写不会改 CRL 模式位，写回旧 CRL 值也保留 PB0 位 → 竞态不成立。
+- **问题 2（忽略 triage 线索）**：triage C 输出明明有 `uart_write` 的调用者 telemetry_task(Src/main.c:1323)，报告全文无 uart_write/telemetry_task，TX 绕过再次漏报（v7.7 曾抓到）。同时漏 HardFault、solo_open_duty 旧目标、IWDG 启动晚、栈 0x800。PWM 预装载降为建议 #12 且表述含糊；P2 #2 stale_now 回绕边界误判缺成立触发（无符号差值比较在 <2^32 区间内有效）；P2 #3 自述“不是 bug 而是明确接受的设计”；P2 #4（未锁存 fault 拦单轮）部分命中但被写成“若这是预期…”。
+- 对比：v7.6 同模型 high 8.7min/35 步/108k 输出/3.69M、v7.7 deepseek-flash low 4.0min/47.9k/2.28M。v7.8 输出与 v7.6 相当但步数/缓存读更高，且新增假 P1、召回下降。
+
+### v7.9 改动（SKILL.md 证据规则 + triage 提示）
+- **Triage disposition (mandatory)**：triage.mjs 的每条 A/B/C 候选必须在 scratch ledger 里留一行裁定（finding / checked-no-issue + 理由），不得静默跳过——尤其 C 组里调用者包含 guard 或 wrapper 的低层 writer（如被守卫 wrapper 与 ISR/遥测/task 同时调用的函数）。报告给出 triage 覆盖摘要；接触 guard/gate 的 B/C 命中要么 finding 要么 checked-no-issue；完整明细可留在 ledger/附录，不要求贴 80 行。
+- **RMW/寄存器竞态门槛**：列 finding（P0/P1 更甚）前必须点名抢占上下文并给出它写**同一寄存器/同一字段**的源码证据；不同寄存器（BSRR/BRR/ODR 与 CRL/CRH、CCR 与 CCMR）不算竞态；拿不出同寄存器写入证据不得列。
+- **Design-accepted behaviour is not a defect**：注释/文档写明有意为之或已接受（如 "give up: operator runs imu/yawcal"）只放『accepted design / suggestions』，不得编号 P1/P2。
+- 同步：triage.mjs 末尾提示加入「Give EVERY A/B/C entry a disposition…」「An RMW race needs another context writing the SAME register…」；Final report 要求写 triage coverage summary 与 accepted design 分离。
+- 测试：review-skill.test 新增 v7.9 断言（Triage disposition / every A/B/C entry / SAME REGISTER / BSRR/BRR/ODR vs CRL/CRH / Design-accepted behaviour / triage footer）；`node --test` → **53/53**。
+- 未改 persona（仍 4,491 ≤ 4,500）/focus.js/profile；未重启；**v7.9 效果待重启后同题重跑验证**（重点看：TX 绕过是否从 triage C 跟进、RMW 假 P1 是否消失）。
+
+## 2026-12-17 V7.9 实测（session-f744c5d7）+ v7.10：便宜裁定、硬预算、反例、收紧 accepted design
+
+### V7.9 实测（workbuddy / deepseek-v4.1-flash / low）
+- 17.2 min（21:00:09→21:17:23）；**108 步**；输出 187,962；未缓存输入 191,701；缓存读 15,179,392；**总 15,559,055**（v7.8 的 3.3 倍）；3 内层 + 2 外层工具错误，0 重试；无子 agent。
+- 成本来源：triage 于 21:01:51 成功运行，但模型为逐条裁定 29 B + 49 C + 4 A 做了 83 次 read（`main.c` 被读 **35 次**）、61 次 pwsh；13 个重输出步（3k–23k）；上下文从 11k token 涨到 **206k/步**。
+- 规则执行：报告 6,541 字含「triage 覆盖摘要」（A 4→P3-4；B 29 逐项；C 重点核）；v7.8 的 I2C CRL 假 P1 消失（RMW 门槛有效）；P2-1 PWM 预装载、P3-1..5（IMU 状态显示不一致、mpu6050_last_* 4 条、死变量）在列；无假 P0/P1。
+- 仍未解决：**TX 绕过再次漏报**——报告写「重点核了 uart_write/uart_printf（仅主循环调用）」「uart_printf …不会从 ISR 调用」，只查了 ISR，没查 telemetry_task 绕过 uart_printf 的退避守卫直调 uart_write；**accepted design 被滥用**——把 `MOTOR_FAULT_ALL_STOP=1` 归为实车拍板设计，豁免了「单轮命令回 OK 却不动」；HardFault 以 IWDG 兜底放过；solo_open_duty 旧目标、IWDG 启动晚、栈余量未列。
+
+### v7.10 改动（SKILL.md 证据规则/预算/Bypass pass + triage 尾注）
+- **硬预算**：默认目标 ~20-30 步/≤~100k 输出；新增 HARD BUDGET `<=~40 steps and <=~120k output tokens`，达到即停加检查，报告已覆盖与未覆盖项；**禁止为重复推导重读同一文件/区间**（已定论事实放 ledger，只在新问题需要新行时才重读）。
+- **便宜裁定**：Triage disposition 改为 mandatory, CHEAP——每条 A/B/C 只从已有笔记写一行（finding / checked-no-issue + 理由），不得逐条重读源码；仅 writer 类 C 项（写硬件/状态/标志，如 *_write/set_*/clear_*/coast/task）且调用者含 guard/wrapper 或不同上下文时才深查。
+- **反例**（Bypass pass）：守卫过的低层 writer 不能因『只在主循环被调用』就判安全——必须确认每个调用者都经由守卫 wrapper；例：telemetry_task 直接调 uart_write 会绕过只在 uart_printf 生效的 stall backoff；`'main-loop only' != 'guarded'`。
+- **收紧 accepted design**：仅当注释/文档明确说明该具体行为有意为之才算；配置开关或策略选择（如 MOTOR_FAULT_ALL_STOP=1）不能豁免可观察缺陷（命令回 OK 却不动），仍列为 finding（通常 P2）；拿不准就带置信度列出。
+- triage.mjs 尾注同步（disposition 便宜、writer 类才深查）。测试：review-skill.test 更新/新增 7 条断言；`node --test` → **53/53**。
+- 未改 persona（4,491）/focus.js/profile，未重启；**v7.10 效果待重启后同题重跑**（重点看：步数/输出是否回到 ≤~40 步/≤~120k、TX 绕过是否命中、是否还滥用 accepted design）。
+
+## 2026-12-17 V7.10 实测（session-add3a4e7）+ v7.11：triage 路径/兜底、预装载硬规则、预算不跳过必做项
+
+### V7.10 实测（workbuddy / deepseek-v4.1-flash / low）
+- 4.0 min（21:23:30→21:27:29）；37 步（≤~40 预算内）；输出 35,731（≤~120k）；未缓存输入 107,416；缓存读 2,452,480；总 2,595,627。read 38 次（main.c×7）、pwsh 14、skill 4 次加载；工具错误 1 内层 + 1 外层（下条）。
+- **triage 未运行**：唯一相关调用是 `glob **/triage.mjs`，path=`D:\deepseek\resources\app.asar\dsh` → 失败（app.asar 不是目录）；之后未做任何 triage 或手工等价检查，报告无 triage 覆盖摘要。
+- 报告 8,867 字。**把 PWM 预装载判为安全**：写「motor_set_duty 换向前先 CCR=0…CCR 写入在下个更新事件生效，换向顺序正确」，并把最坏情况说成「只有一拍 0 占空比、方向安全不会反接」——实际同一 PWM 周期内两次 CCR 写使 0 被覆盖、从不输出，旧 compare 持续到下一个 UEV，方向脚先翻转会让旧占空比加在新方向上（反向脉冲）。另把 `main.c` 写成 2,178 行（实际 2,378）；漏 `mpu6050.h` 4 个未实现声明、TX 绕过、非锁存 fault 拦单轮、HardFault 等。列出的 P2 多为低危/文档级（step ms 对齐且标题与正文矛盾、velto errno 自述功能安全、文档 PE7 过时）。无假 P0/P1。
+- 结论：硬预算 + 便宜裁定治好了 v7.9 的成本爆炸（总 token 15.56M→2.60M），但出现把「省钱」滑成「少查」、triage 找不到就静默跳过、硬件时序判反的问题。
+
+### v7.11 改动（SKILL.md）
+- **triage 路径写死 + 兜底**：明确本 profile 命令 `node coding-token/skills/code-review/triage.mjs <src dirs...>`（工作区相对）；若不存在，在 workspace 内 glob `**/code-review/triage.mjs` 定位（不要在 app.asar 里找）；仍无法运行必须在报告里说明，并手工做 A/B/C 三项 grep 等价检查——不得静默跳过 triage。
+- **预装载硬件时序硬规则**（Hardware register semantics）：OCxPE=1 时，同一 PWM 周期内先写 CCR=0 再写新 compare，缓冲的 0 被覆盖、从不输出；旧 compare 持续有效到下一个更新事件（UEV）；方向脚在 UEV 前翻转则旧占空比加在新方向上（反向脉冲）。因此 'CCR=0 -> flip IN1/IN2 -> new compare' 不是安全换向序列，不得列为 checked-safe，应按 finding 上报（通常 P2，注明需示波器测宽度）并写清这个时序。
+- **预算不跳过必做项**：HARD BUDGET 只限制额外的探索性检查；达到预算时先砍可选验证，绝不能跳过 triage、高命中清单、triage 裁定、Bypass pass、quote 校验等必做项。
+- 测试：review-skill.test 新增 7 条断言（triage 路径/兜底/手工 grep、Preload timing rule、old compare…UEV、must NOT be listed as checked-safe、budget NEVER skips mandatory items）；`node --test` → **53/53**。
+- 未改 persona（4,491）/focus.js/profile，未重启；**v7.11 效果待重启后同题重跑**（重点看：triage 是否真的运行/失败是否明说、预装载是否不再被判安全、37 步/低 token 是否保持）。
+
+## 2026-12-17 V7.11 实测（session-5ce2e286）+ v7.12：triage 裁定落盘、逐 guard 结论、quote 校验实跑、机械 source-class sweeps
+
+### V7.11 实测（workbuddy / deepseek-v4.1-flash / low，maxTokens 32768）
+- 7.05 min（21:46:37→21:53:40）；34 步（≤40）；输出 80,874（≤120k）；未缓存输入 133,807；缓存读 2,654,976；总 2,869,657；工具错误 0、重试 0；read 37（main.c×12）、pwsh 19、glob 6、skill 3 次加载（code-review、stm32-workflow、code-review）。
+- 成本拆解：增量不是重复读文件——前 20 步（含 triage 与全部源文件读取）到 21:47:53 仅约 76 s；之后 step 21/29/30 三步长推理输出 17,538 + 35,076 + 16,492 = 69,106（占全部输出 85.4%），耗时约 4.9 / 7.05 min，内容是 HAL UART/PWM 预装载核对。对比 v7.10：3.98 min / 37 步 / 35,731 输出 / 2,595,627 总 token，同样 3 个长推理步 25,822（72%）。预算形式达标但耗时/输出约翻倍。
+- triage 真的跑成：21:47:37 `node coding-token/skills/code-review/triage.mjs build/Core/Src build/Core/Inc`，19 文件，A=4 / B=29 / C=48；A 组 4 个 `mpu6050_last_*` 进入报告 S1。**但报告全文 0 次 triage**：无覆盖摘要、无 B/C 逐条裁定、未写 ledger；C 组已列 `uart_write` 的两个调用者 `uart_printf` 与 `telemetry_task`，却被忽略。`verify-quotes` 只被 `Get-ChildItem` 查找，未执行。
+- 预装载：诊断说对了（OCxPE 下同周期写新 compare 覆盖缓冲的 0、旧 compare 到 UEV、旧占空比加新方向），但放在「复核后无问题」节、motor.c 表写「符合意图」，只称「需示波器确认的边界，未归入 P0/P1」，未按 skill 立 P2。
+- 仍漏：TX 绕过（报告中 `uart_write`/`stalled`/`backoff`/`退避` 0 次，仅 S1 泛泛提共用阻塞 TX 通道）；非锁存 fault 拦单轮 / 单轮命令回 OK 不动（报告反称「故障锁存与 stop/en 清除路径均与注释一致」）；HardFault（文件表写 `stm32f1xx_it.c` 无问题，实际 `while(1){}` 未停 PWM）；`solo_open_duty` 旧 target/step。accepted design 未再被引用，但原因是根本没提该缺陷，不算修复。
+- 报告质量：无假 P0/P1；但编号 P2 里 P2-2、P2-4、P2-5 自认安全/仅补注释，P2-3 重号且第一条 I2C 自认无问题（残留「上条复核后删除」草稿句），仅 P2-3 第二条 `g_fault_all_stopped` 只写不读属实；新提 P2-1「RX 环形缓冲 ISR 覆盖 tail 槽」经源码核对不成立（ISR 满判定 `next != g_rx_tail` 时丢字节、不覆盖 tail；head/tail 各单写者，ring[tail]/ts[tail] 成对）。报告 5,536 字，未再写错 main.c 行数。
+
+### v7.12 改动（SKILL.md + triage.mjs + verify-quotes.mjs）
+- **triage 落盘**：新增 `.review-scratch/ledger.json` 硬要求（shape：`{findings, triage, guards}`）；`triage` 数组共 1 + A + B + C 行，逐条 `group|name|disposition|reason`（`checked-no-issue` 或 `finding:<id>`），首行带 A/B/C 总数，必须写成文件（不能只在脑中或末步补）。triage 失败写 `TRIAGE ERROR` 并手工 grep 填充；`findings` 数组供 verify-quotes 使用，`guards` 收 guard 表行。
+- **报告硬字段**：结论 → 编号 findings（只有确认缺陷；自证无问题不得保留编号或草稿句）→ triage coverage summary（A/B/C n/n + ledger 路径 + 涉及 guard/gate 的 B/C 条目）→ Guard-bypass table（每个 guard/gate 一行：`guard: <name> -> only guarded writer <path>` 或 `guard: <name> -> checked <writers/callers> -> finding <id>`，缺失即 pass 未完成）→ `verify-quotes: N/N pass` → accepted design/建议 → 文件-结论表。
+- **quote 校验实跑**：明确命令 `node coding-token/skills/code-review/verify-quotes.mjs .review-scratch/ledger.json`，必须真正执行并贴实际输出与 `verify-quotes: N/N pass`；只定位脚本不算；FAIL 须修/删后重跑；脚本确实跑不了须明说并逐字符人工核对。
+- **四类机械 source-class sweeps**（一次批量 grep/Select-String，预算不可跳过；符号名只是形状示例、不是项目白名单）：① 被守卫的低层 writer 的全部 raw 调用者（wrapper 走退避/锁，task/ISR/telemetry 直调 raw writer 即绕过）；② 致命 handler（HardFault/MemManage/BusFault/UsageFault/Error_Handler）须先停执行器，`while(1){}` + 看门狗不算豁免；③ 单通道/open-loop/solo 切换须清另一模式消费的全部状态（target/step/PID 积分）；④ 由逐实例 flag 派生的全局门控 vs 单实例命令（回 OK 却不动仍列 P2；配置开关不豁免）。
+- **triage.mjs 机械辅助**：C 组行尾加 `| roles: ...`，把每个调用者标为 `wrapper-cand(N callers)`（自身被 ≥2 个函数调用）或 `direct(N callers)`；新增 **D. Guard-bypass clues** 节，列出「writer-like callee 同时有 wrapper-cand 与非 wrapper 调用者」的线索。真实工程试跑 D=10，其中包含 `uart_write [Src/main.c:325] - wrapper-cand: uart_printf(Src/main.c:360) | other callers: telemetry_task(Src/main.c:1323)`——与 v7.11 漏掉的 TX 绕过对应。启发式仅线索，需核实。
+- **verify-quotes.mjs BOM 容错**：端到端实测发现 Windows PowerShell 5.1 `Set-Content -Encoding utf8` 写出的 ledger 带 UTF-8 BOM，`JSON.parse` 会报错退出 2；新增 `parseLedger()` 剥离 BOM 后再解析（其余行为不变）。
+- 测试：`review-skill.test` 新增 22 条 v7.12 断言（ledger 路径/覆盖行数/coverage summary/guard 表/verify-quotes 实跑+命令+结果/FAIL 处理/四类 sweep/非白名单/报告硬 schema/自证无编号/草稿清理/triage D 线索与 footer）+ 1 个 BOM/附加字段解析测试；`triage.test` 新增 1 个夹具测试（caller 角色 + D 线索 + 格式化）。`node --test --test-isolation=none test/` → **55/55**。
+- 未改 persona（4,491）/focus.js/profile，未重启；**v7.12 效果待真实重跑验证**（重点看：ledger 是否真的写出且行数=1+A+B+C、报告是否带 coverage summary 与 guard 表、verify-quotes 是否实跑、TX 绕过/非锁存 fault/HardFault/solo_open_duty 是否命中、耗时/输出是否回到 4 min / 36k 级或至少不高于 v7.11）。
+
+## 2026-12-17 V7.12 实测（session-10e9fec8）+ v7.13：编号 finding 反证、A 组证据、稳定 id、--ledger 骨架
+
+### V7.12 实测（workbuddy / deepseek-v4.1-flash / low，maxTokens 32768）
+- 7.08 min（22:08:42→22:15:47，425 s）；41 步（略超 ≤~40）；输出 78,599；未缓存输入 122,083；缓存读 3,083,008；总 3,283,690；工具 isError 0、重试 0；工具 skill 2 / pwsh 23 / glob 1 / read 33 / write 2。对比 v7.11：墙钟 +2 s、步数 +7、输出 −2.8%、总 token +14.4%；相对 v7.10 仍约 1.8× 墙钟、2.2× 输出。输出大头仍是推理：step 26–29 四步共 49,849（63.4%）；前 25 步（读文件+triage）约 114 s；ledger 生成经历 PowerShell `>` 写 UTF-16、read 2000 行截断等重试后改用 node 脚本，多花约 7 步。
+- **合规落地**：triage 以 `--json` 成功跑出 19 文件 A=4 / B=29 / C=48；磁盘 `.review-scratch/ledger.json` 真实存在（9,132 字节、无 BOM），`triage` 82 行 = 表头 `A=4 B=29 C=48` + 4 + 29 + 48，78 条 checked-no-issue + 3 条 finding 引用，`guards` 11 行，`findings` 6 条；`verify-quotes` 真执行：`summary: 6 pass, 0 fail, 6 total` exit 0，报告写 `verify-quotes: 6/6 pass`。
+- **召回**：命中 TX 绕过（P2 第 1 条，并指出失败遥测不断重写 `g_uart_tx_stalled_ms` 使 500 ms 重探永不成立）、PWM 预装载（P2 第 2 条，旧占空比在新方向持续到 UEV/最多 50 µs，需示波器）、HardFault/MemManage/BusFault/UsageFault 裸循环（P2 第 3 条）、Error_Handler 不停电机且 IWDG 未启动（P2 第 4 条）、`MOTOR_FAULT_ALL_STOP=1` 下单轮 `duty/dutyall` 回 OK 却被下一拍全停（P2 第 5 条，并注 `sp/spall` 同理；accepted design 只用于文档明确的全零停止确认）。无假 P0/P1；`main.c` 2378 行等事实准确。
+- **剩余问题**：① 新误报 P2 第 6 条（`uart_printf` 截断丢末字符）：`vsnprintf(buf,256)` 最多存 255 字符 + NUL，代码把 n 截到 255 后发送 `buf[0..254]` 正好是全部已存字符，并不丢第 255 个；长消息静默截断属实但 off-by-one 结论错，5/6 有效，verify-quotes 只验引文不验 claim。② A 组 `mpu6050_last_*` 4 条被 `checked-no-issue` 驳回，理由「diagnostic getter; host/SWD only」无源码依据（.c 无定义、全工程无调用）；v7.11 曾作 S1 列出。③ `solo_open_duty` 旧 target/step 仍漏；PID 抗饱和、运行中 dir/encdir/cpr、NaN、syscalls/sysmem 未链接等旧基准仍未标出。④ 报告正文只有「11 条 guard 过表、命中 1 条」摘要，未逐行贴 Guard-bypass 表（11 行只在 ledger）；triage/guards 引用 TX 绕过为 `finding:P2-2` 而报告写「即 P2-1」，finding id 未与报告对齐；`set_speed` 被标 checked-no-issue 但报告称 sp/spall 同理会中招。⑤ `.review-scratch/`（ledger、disp.json、build-ledger.mjs）与根目录 `.review-scratch-triage.json` 为本次遗留；`build/Core` git 干净，源文件未改。
+
+### v7.13 改动（SKILL.md + triage.mjs）
+- **编号 finding 必须反证**：§4 由「只回读 P0/P1」改为「**EVERY numbered finding** 回读一次并尝试 DISPROVE（定义/调用点/注释/API 契约）；P0/P1 强制，P2 同样过一遍廉价反证」。新增边界类断言硬要求：**Off-by-one / truncation / boundary claims need a concrete witness**——给出确切输入、跟踪存储值 vs 发出/生效值两条分支；写明 `vsnprintf(buf,N,...)` + 截到 N-1 再写 N-1 字节不会丢末字符的反例；给不出丢数据/错分支的输入不得立项。
+- **verify-quotes 边界写明**：只证明引文在引用行附近逐字存在，**不证明 claim 为真**；PASS 不代表缺陷成立。
+- **Triage A 规则**：header 声明但无定义的符号，`checked-no-issue` 仅在给出 grep 事实时成立（如「扫描的 Src/Inc 中无定义、无调用」），且应放 suggestions/契约清理；**禁止为无定义符号臆测用途**（如 diagnostic getter / host/SWD only）；无定义本身就是契约缺口。
+- **稳定 finding id**：ledger 的每条 finding 带 `id`（P2-1…），triage disposition / guard 行 / 最终报告必须引用同一 id；明确「不得在 ledger 与报告之间重编号」。
+- **Guard 表进正文**：必须在报告正文 `### Guard-bypass table` 标题下逐行打印来自 ledger `guards` 的原文；只写「N 条 guard 已查/全过」或只留在 ledger 不算完成。
+- **triage.mjs `--ledger <out.json>`**：新增 `buildLedgerSkeleton(res)` / `writeLedgerSkeleton(res, outPath)`；CLI 直接写 UTF-8 无 BOM 的 ledger 骨架（`findings: []`、`guards: []`、`triage` = 1 表头 + 每条 A/B/C 一行 `group|name||`，自动建父目录），SKILL 写明这是最快建 ledger 方式，并警告 PowerShell `>` 写 JSON 会得到 UTF-16，应使用 `--ledger` / `Set-Content -Encoding utf8` / write 工具。真实工程实测：82 行（表头 A=4 B=29 C=48 + 81 条），2,036 字节、无 BOM、disposition 全空待填。
+- 测试：review-skill.test 新增 19 条 v7.13 断言（--ledger 用法/UTF-16 提示/稳定 id/off-by-one witness/DISPROVE every finding/verify-quotes 只验引文/A 组 grep 事实/Guard 表进正文）；triage.test 新增 1 个 `--ledger` 骨架测试（行数=1+A+B+C、占位格式、UTF-8 无 BOM、自动建目录）；`node --test --test-isolation=none test/` → **56/56**。
+- 未改 persona（4,491）/focus.js/profile，未重启；**v7.13 效果待真实重跑验证**（重点看：误报 P2 是否消失、A 组 mpu6050×4 是否恢复为契约建议、报告是否贴出 Guard 表、finding id 是否与 ledger 一致、是否用 `--ledger` 减少步骤）。

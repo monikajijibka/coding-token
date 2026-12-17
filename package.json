@@ -21,7 +21,8 @@
     "docs",
     "icon.svg",
     "README.md",
-    "focus.js"
+    "focus.js",
+    "skills"
   ],
   "engines": {
     "dsh": "^0.3.0-rc.2"

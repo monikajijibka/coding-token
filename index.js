@@ -47,6 +47,12 @@ function assertState(value) {
   if (value.cacheReported !== undefined && typeof value.cacheReported !== 'boolean') {
     throw new TypeError('codingTokens state.cacheReported must be a boolean when present')
   }
+  if (value.ptcCalls !== undefined && (typeof value.ptcCalls !== 'number' || !Number.isFinite(value.ptcCalls) || value.ptcCalls < 0)) {
+    throw new TypeError('codingTokens state.ptcCalls must be a non-negative finite number when present')
+  }
+  if (value.ptcErrors !== undefined && (typeof value.ptcErrors !== 'number' || !Number.isFinite(value.ptcErrors) || value.ptcErrors < 0)) {
+    throw new TypeError('codingTokens state.ptcErrors must be a non-negative finite number when present')
+  }
   if (value.pendingCalls !== undefined) {
     if (value.pendingCalls === null || typeof value.pendingCalls !== 'object' || Array.isArray(value.pendingCalls)) {
       throw new TypeError('codingTokens state.pendingCalls must be an object when present')
@@ -100,7 +106,9 @@ function viewOf(state) {
     totalTokens: total,
     cacheHitRate: hit,
     toolCalls: state.toolCalls,
+    ptcCalls: state.ptcCalls ?? 0,
     toolErrors: state.toolErrors,
+    ptcErrors: state.ptcErrors ?? 0,
     prunedResults: state.prunedResults,
     tools,
     hints,

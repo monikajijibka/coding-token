@@ -70,12 +70,14 @@ test('tool/result error attributes to the tool name of its callId', () => {
   assert.equal(applyEvent(s, { type: 'tool/result', data: { message: { isError: false, toolCallId: 'missing' } } }), before)
 })
 
-test('PTC sub-dispatches count as real tool calls with outcomes', () => {
+test('PTC sub-dispatches are counted in ptcCalls/ptcErrors, separate from model-visible counters', () => {
   let s = emptyState()
   s = applyEvent(s, { type: 'tool/ptc-dispatch', data: { name: 'grep', isError: false } })
   s = applyEvent(s, { type: 'tool/ptc-dispatch', data: { name: 'grep', isError: true } })
-  assert.equal(s.toolCalls, 2)
-  assert.equal(s.toolErrors, 1)
+  assert.equal(s.ptcCalls, 2)
+  assert.equal(s.toolCalls, 0)
+  assert.equal(s.ptcErrors, 1)
+  assert.equal(s.toolErrors, 0)
   assert.deepEqual(s.tools.grep, { calls: 2, errors: 1 })
 })
 
@@ -137,4 +139,40 @@ test('formatSummary mentions usage, cache hit and tools', () => {
 test('exports stable key and version', () => {
   assert.equal(KEY, 'codingTokens')
   assert.equal(STATE_VERSION, 3)
+})
+
+test('REGRESSION run_code wrapper is not double-counted with its PTC sub-calls', () => {
+  let s = emptyState()
+  s = applyEvent(s, { type: 'tool/call', data: { name: 'run_code', callId: 'p1' } })
+  s = applyEvent(s, { type: 'tool/ptc-dispatch', data: { name: 'read', isError: false } })
+  s = applyEvent(s, { type: 'tool/ptc-dispatch', data: { name: 'grep', isError: false } })
+  s = applyEvent(s, { type: 'tool/result', data: { message: { isError: false, toolCallId: 'p1' } } })
+  assert.equal(s.toolCalls, 1, 'one model-visible run_code program, not 1+2')
+  assert.equal(s.ptcCalls, 2, 'inner PTC sub-calls tracked separately')
+  assert.deepEqual(s.tools.run_code, { calls: 1, errors: 0 })
+})
+
+test('REGRESSION cacheReadTokens:null is not cache-reporting (n/a, not 0%)', () => {
+  let s = emptyState()
+  s = applyEvent(s, { type: 'assistant/message', data: { usage: { inputTokens: 500, outputTokens: 10, cacheReadTokens: null } } })
+  assert.equal(s.cacheReported, false)
+  assert.equal(cacheHitRate(s), null)
+})
+
+test('REGRESSION pendingCalls are cleared at turn end (abandoned calls do not accumulate)', () => {
+  let s = emptyState()
+  s = applyEvent(s, { type: 'tool/call', data: { name: 'read', callId: 'c1' } })
+  s = applyEvent(s, { type: 'tool/call', data: { name: 'grep', callId: 'c2' } })
+  assert.equal(Object.keys(s.pendingCalls).length, 2)
+  s = applyEvent(s, { type: 'turn/end', data: { turn: 1 } })
+  assert.deepEqual(s.pendingCalls, {})
+})
+
+test('REGRESSION toolErrors counts only outer failures; inner failures go to ptcErrors', () => {
+  let s = emptyState()
+  s = applyEvent(s, { type: 'tool/call', data: { name: 'run_code', callId: 'p1' } })
+  s = applyEvent(s, { type: 'tool/ptc-dispatch', data: { name: 'read', isError: true } })
+  s = applyEvent(s, { type: 'tool/result', data: { message: { isError: true, toolCallId: 'p1' } } })
+  assert.equal(s.toolErrors, 1, 'only the outer model-visible failure counts in toolErrors')
+  assert.equal(s.ptcErrors, 1, 'the inner sub-call failure counts in ptcErrors')
 })
