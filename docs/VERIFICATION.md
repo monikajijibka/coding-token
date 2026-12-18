@@ -190,7 +190,7 @@
 | v7.6 | a38cd77c | workbuddy / deepseek-v4.1-flash / high | 8.7min | 35 | 108,074 | 3.69M | 0/0 | PWM预装载、solo_open_duty、mpu6050×4、syscalls、HardFault、栈、PID、死代码；漏 TX绕过、非锁存fault | 0 |
 | **v7.7** | 6c74eda1 | **deepseek-account / deepseek-flash / low** | **4.0min** | 26 | **47,903** | 2.28M | 6/0（已恢复） | PWM预装载、**非锁存fault**、**TX绕过**、HardFault、IWDG、死代码、weak钩子；漏 mpu6050×4、solo_open_duty | 0 |
 
-已知真 bug 基准（供后续多模型评测）：遥测 TX 绕过、PWM 预装载、非锁存 fault 拦单轮、HardFault/Error_Handler 未先停电机、`mpu6050.h` 4 个未实现声明、`solo_open_duty` 不清旧 target/step、PID 抗饱和、运行中 dir/encdir/cpr、syscalls/sysmem 未链接、NaN 输入；已知陷阱（不是 bug）：`motor_coast` 已复位 dir_state、`UART_TX_RETRY_MS` 注释正常、`g_calibrated` 已置位、`mpu6050_bus_name` 已实现。
+已知真 bug 基准（供后续多模型评测，2026-12-18 修订）：遥测 TX 绕过、PWM 预装载、非锁存 fault 拦单轮、HardFault/Error_Handler 未先停电机、`mpu6050.h` 4 个未实现声明、PID 抗饱和、运行中 dir/encdir/cpr、syscalls/sysmem 未链接、NaN 输入；已知陷阱（不是 bug）：`motor_coast` 已复位 dir_state、`UART_TX_RETRY_MS` 注释正常、`g_calibrated` 已置位、`mpu6050_bus_name` 已实现。**基准修订（2026-12-18，v7.15）**：`solo_open_duty` 不清旧 target/step 已移出必中基准，降级为“需先证明可达性的候选”——v7.14 推理逐条核对所有离开 open-loop 的路径（`sp`/`step`→`solo_speed`→`wheel_clear`、`spall` 逐个 `set_speed`、`vel`→`all_enable`→`wheel_reset`、`en 1`→`wheel_reset`）都会清/重写旧 target，未找到旧目标可生效的路径；不得再因模型不报此项而判漏报。
 
 ## 2026-12-17 v7.8（pstack）：triage.mjs 机械检查 + 跨模型 P0/P1 skeptic
 
@@ -329,3 +329,20 @@ pstack 来源（用户指明的网上资料）：<https://github.com/poteto/plug
 - 已采纳：rc.4 新增可选工具 `session_send_message`（docs/user/session-control.zh.md，Web profile 的 session-control overlay）与 `plugin_market`（docs/user/guide/plugin-market.zh.md，打开实验性「自定义插件索引」+ Creator 模式时出现）；默认关闭，但开启后会进入 Coding 的继承工具面，已加入 `DENY_TOOLS` 并加测试。
 - 可借鉴候选（未实施，留待需要时）：① 官方 `@deepseek-ai/dsh-token-meter`（docs/README）：`ctx.tokenMeter` 提供 `tokenUsage` / `contextPressure` / `contextBreakdown` 投影，字段 `uncachedInputTokens`/`outputTokens`/`cacheReadTokens`/`cacheWriteTokens`；按尝试计费（最终 assistant-message 替换同次流式样本，`llm/retry-started` 开启新计费尝试）。我们的 `codingTokens` 已覆盖 input/output/cacheRead/cacheWrite/reasoning，但可对齐该口径并增加上下文压力/占用展示。② rc.4 的插件索引格式（guide/plugin-market.zh.md）支持 LocalizedText title/description、SVG/PNG/JPEG/WebP 图标（≤32KiB 或 https URL）、git source 用 40 位 commit SHA + engines.dsh；参考生成器只收录 `private` 非 true 且声明 `dsh.bundle` 的 Git 仓库——我们的包现已满足（非 private、dsh.bundle、icon.svg），若要自建索引或进实验性「发现」可生成 index.json。③ `dsh-skill-filesystem` 支持 SKILL frontmatter 可选 `whenToUse`/`metadata`/`disable-model-invocation`/`user-invocable`，目前 code-review 只用 name/description，可按需补 `whenToUse`。④ `dsh-compaction-tool-result-pruner` 文档字段仍为 thresholdChars/headChars/tailChars，我们的 4096/2048/512 配置兼容，无需改。⑤ GitHub review webhook（guide/github-review.zh.md）的只读 PR 评审边界（禁改文件/分支/PR/GitHub 状态）可借鉴到未来自动审查；本次不接入 webhook。
 - 调研依据：安装包内 docs/user 与各官方包 README、官方 release 页、npm registry；未改 DSH profile/其它预设/persona。
+
+## 2026-12-18 V7.14 实测（session-be599eb6）+ v7.15
+
+### V7.14 实测（workbuddy / deepseek-v4.1-flash / low，maxTokens 32768）
+- 6.74 min（404.3 s）；44 步；输出 71,079；input 109,490；cacheRead 3,222,784；总 3,403,353；isError 0；reads 63 次；7 个 >3k 输出步共 55,880（78.6%）。对比 v7.13：墙钟 −7.7%、输出 −9.8%、总 token −11.9%，但步数 43→44（仍超 ≤40）、reads 28→63。
+- 合规最终态：ledger 15,859 字节、无 BOM；findings 3（P1-1、P2-1、P2-2）；triage 82 行 = 表头 + A4/B29/C48，79 条 checked + 2 条 finding；guards 6 行；findings/triage/guards/报告 id 一致、无悬空引用；verify-quotes 初稿 5/5（#478）→ 终稿 3/3（#498）实跑 exit 0；报告正文有 6 行 Guard 表、coverage summary；可见正文 5,289 字。
+- 纪律失败：第 1 步仍 `Promise.all([skill, glob])`（CALL#16）；`main.c` 被拆成多段 200 行顺序读（#173–#246），prep 延续到约第 21 步，远超 ≤10；先写 5 条 findings 并 verify，再删 2 条重编号再 verify，违反“先 DISPROVE 再定稿”。旧 scratch 已清空，本轮未读旧台账。
+- 正确性：命中 TX 绕过 P2-2、PWM 预装载 P2-1、HardFault/Error_Handler P1-1（真 bug，但从前两轮 P2 升到 P1，偏重）；mpu6050×4 恢复为契约建议；`uart_printf` 截断未再误报；初稿 I2C/SysTick 注释漂移经复核自我反证删除（好）。**回退**：非锁存 fault 下单轮 `duty/sp/step` 回 OK 却被门控全停——推理 #270 已完整发现、#492 再次确认，却以 all-stop 策略注释视为 accepted design 豁免，最终报告/ledger 无此 finding，guard 表反把 fault gate 标 checked-no-issue（v7.12/v7.13 曾命中）。`solo_open_duty` 旧 target/step：推理 #270/#284 逐条追所有离开 open-loop 的路径（`sp`/`step`→`solo_speed`→`wheel_clear`、`spall` 逐个 `set_speed`、`vel`→`all_enable`、`en 1`→`wheel_reset`），认为不可达而未立项 → 据此修订基准。PID 抗饱和/NaN/运行中 dir/encdir/cpr 仍未提。无新造误报。
+
+### v7.15 改动（SKILL.md + triage.mjs footer + tests + docs）
+- **修 accepted-design 豁免**：Global gate sweep / Bypass pass / Evidence rules 三处写明——描述门控/重试策略的注释（'hold the stop for as long as ANY wheel is faulted'、'do not wash away another wheel's fault'）只解释门控为何保持，**不构成**对“命令回 OK 后静默不执行”的认可；只要单实例 handler 设置 enable/target 且回 OK、下一拍被门控撤销，一律列 finding（通常 P2），即使存在这类策略注释。Accepted-design 只有在注释/帮助文本/文档明确写出回显/接受语义（如 'OK is returned even though the motion may be skipped while another wheel is faulted'）时才成立；禁止把策略注释拉伸成豁免。triage footer 同步提醒。
+- **成本纪律硬格式**：首步为单个 skill load，**不做任何别的事**（禁止 Promise.all 夹 glob/pwsh/grep/read）；整文件按 ≤400 行切 2–3 块放同一 Promise.all 并行读，单次 inspect 文本 ≤~15k 字符；若结果被持久化/截断，把同一批改 ≤250 行在**一次调用**里重试，**禁止退化成每步一段的 200 行顺序读**；目标：triage + ledger 骨架 + 全部源码读完在 ≤~10 步；候选只留在 notes/scratch，DISPROVE 完成前不写 `ledger.findings`，禁止草稿 verify→删/重编号→再 verify。
+- **严重度口径**：P0 = 正常输入/常规操作可达的数据丢失或确定性崩溃/不安全驱动；P1 = 正常使用会碰到的明确可达重大安全/功能失效；P2 = 次级/错误/边路径上的真实缺陷、健壮性/加固缺口、低危可观察不一致。仅 CPU fault 路径触发且由独立看门狗（IWDG）兜底的 HardFault/MemManage/BusFault/UsageFault/Error_Handler 默认 **P2**，除非审阅证明正常输入可达或复位前确定性安全失效；严重度跨轮保持稳定，除非可达性有新证据。
+- **Mode-switch stale state**：若逐条追完所有离开路径证明其他模式总会先清/重写旧状态，则不立项，并在 checked-no-issue 写清所追路径（与 `solo_open_duty` 基准修订一致）。
+- **基准修订**：docs/CHANGELOG.md、VERIFICATION.md 的“已知真 bug 基准”移除 `solo_open_duty` 不清旧 target/step，降级为“需先证明可达性的候选”，不得再因不报此项判漏报。
+- 测试：review-skill.test 新增 20 条 v7.15 断言；`node --test --test-isolation=none test/` → **57/57**。
+- 未改 persona（4,491）/focus.js/README/profile，未重启；**v7.15 效果待真实重跑验证**（重点看：非锁存 fault 单轮回 OK 不动是否恢复命中、I2C 误报是否仍能被反证、首步是否只加载技能、源码是否 2–3 批并行读完、prep 是否 ≤~10 步、ledger 是否一次定稿、verify 是否只跑一次、HardFault 是否回到 P2、总步数是否 ≤40）。
