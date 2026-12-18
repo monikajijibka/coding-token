@@ -115,3 +115,8 @@
 ## 2026-12-17 V7.12 实测 + v7.13
 - V7.12 session-10e9fec8（v4.1-flash/low）：7.08min/41步/输出78.6k/总3.28M；合规落地（ledger 82 行=表头+4+29+48、guards 11、verify-quotes 6/6 实跑 exit0），命中 TX 绕过/预装载/HardFault/Error_Handler/duty 回 OK 不动；无假 P0/P1；1 个新误报（uart_printf 截断）、A 组 mpu6050×4 被无依据理由驳回、solo_open_duty 仍漏；报告正文未贴 Guard 表、finding id 与 ledger 错位；成本与 v7.11 持平（较 v7.10 仍 1.8× 墙钟/2.2× 输出），ledger 生成因 PowerShell UTF-16 多花约 7 步。
 - v7.13：SKILL 要求每条编号 finding 反证（含 off-by-one/截断/边界 witness 与 vsnprintf 反例）、写明 verify-quotes 只验引文不验 claim、Triage A 需 grep 事实不得臆测用途、ledger findings 稳定 id 且报告/guards 引用一致、Guard 表必须逐行贴进报告正文；triage.mjs 增 `--ledger <out.json>` 直接写 UTF-8 无 BOM 骨架（buildLedgerSkeleton/writeLedgerSkeleton）；测试 56/56；效果待重跑。
+
+## 2026-12-18 V7.13 实测 + v7.14 + DSH rc.4
+- V7.13 session-0bddd07f（v4.1-flash/low）：7.30min/43步/输出78.8k/总3.86M；合规全落地（ledger 82 行、findings P2-1..P2-4、guards 12、verify 终稿 4/4 实跑 exit0、报告正文贴 12 行 Guard 表）；命中 TX 绕过/预装载/PWM/单轮回 OK 不动；uart_printf 截断误报消失，初稿遥测 snprintf 误报经反证删除；无假 P0/P1；瑕疵：P2-4 把 dutyall/spall 误列触发、solo_open_duty 仍漏、set_speed 仍标 checked-no-issue、成本较 v7.12 略升（总 token +17.7%）。
+- v7.14：SKILL 加触发列表证据规则（只列追到坏状态的入口；all-instance 循环不共享单实例 bug；报告触发点不得与 ledger checked-no-issue 矛盾）、成本纪律（首步只加载 code-review 技能、prep ≤~10 步、忽略旧 scratch、先 DISPROVE 再定最终 id、verify 只跑一次）、triage 新增 E. Mode-switch cleanup clues（真实工程跑出 wheel_coast<-solo_open_duty、wheel_clear<-solo_speed）、focus.js DENY_TOOLS 增加 rc.4 新可选工具 plugin_market/session_send_message；测试 57/57；效果待重跑。
+- DSH rc.4 调研：版本 0.3.0-rc.4，官方 release 仅 Bash description 可选（PR #10729）；可借鉴：token-meter 的 tokenUsage/contextPressure 投影与按尝试计费口径、plugin-market 正式索引格式（git commit SHA、icon≤32KiB、非 private+dsh.bundle 已被我们满足）、skill frontmatter whenToUse、tool-result-pruner 配置兼容、GitHub review 只读边界；已采纳仅为隐藏两个新可选工具。

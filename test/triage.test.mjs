@@ -139,6 +139,32 @@ test('triage: annotates caller roles and flags guard-bypass clues for writer-lik
   } finally { rmSync(dir, { recursive: true, force: true }) }
 })
 
+test('triage: flags state-reset callees called by mode-switch-looking helpers (section E)', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'triage-mode-'))
+  try {
+    writeFileSync(join(dir, 'mx.h'), ['void drive_coast(void);', 'void mode_solo_drive(void);', 'void other_path(void);', ''].join('\n'))
+    writeFileSync(join(dir, 'mx.c'), [
+      '#include "mx.h"',
+      'static unsigned g_state;',
+      'void drive_coast(void)',
+      '{',
+      '  g_state = 0;',
+      '}',
+      'void mode_solo_drive(void) { drive_coast(); }',
+      'void other_path(void) { drive_coast(); }',
+      '',
+    ].join('\n'))
+    const res = analyze([dir])
+    assert.equal(res.modeSwitchClues.length, 1)
+    assert.equal(res.modeSwitchClues[0].callee, 'drive_coast')
+    assert.deepEqual(res.modeSwitchClues[0].callers.map(c => c.fn), ['mode_solo_drive'])
+    const out = formatReport(res)
+    assert.match(out, /## E\. Mode-switch cleanup clues \(1\)/)
+    assert.match(out, /- drive_coast \[mx\.c:\d+\] <- mode_solo_drive\(mx\.c:\d+\) -> verify the helper clears ALL state the other modes consume/)
+    assert.ok(out.includes('sibling command handlers may clear state differently'))
+  } finally { rmSync(dir, { recursive: true, force: true }) }
+})
+
 test('triage: --ledger skeleton has header + one empty line per A/B/C entry and writes UTF-8 without BOM', () => {
   withFixture((dir) => {
     const res = analyze([dir])

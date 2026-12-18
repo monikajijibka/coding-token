@@ -76,7 +76,8 @@ node ./skills/code-review/verify-quotes.mjs <ledger.json>
   - A：头文件中声明但没有任何定义的函数（契约缺口候选）；
   - B：被两个及以上函数写入的 `g_*` 全局变量（共享状态/门控候选）；
   - C：被两个及以上函数调用的项目函数（低层 writer/门控候选），并标注每个调用者是包装候选还是直接调用；
-  - D：writer-like 函数同时存在包装候选调用者与其他调用者（guard 绕过线索）。
+  - D：writer-like 函数同时存在包装候选调用者与其他调用者（guard 绕过线索）；
+  - E：状态复位函数（coast/stop/clear/reset/disable/zero/off）被名字像单通道/模式切换 helper（solo/single/manual/mode/channel/open/override）的调用者调用（模式切换清理线索：检查它是否清掉其他模式消费的状态）。
   - `--ledger <out.json>` 可直接写出 UTF-8（无 BOM）的审查台账骨架：`{findings: [], triage: [...], guards: []}`，其中 `triage` 含 1 行 A/B/C 总数表头 + 每条候选一行 `group|name||` 占位。
 - `verify-quotes.mjs` 读取 `ledger.json` 的 `findings` 数组（`{id, file, line, quote, claim, severity}`），检查每条 `quote` 是否在 `line` 附近逐字出现；**它只验证引文存在，不验证技术结论是否成立**。
 

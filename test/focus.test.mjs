@@ -25,7 +25,7 @@ test('focus plugin exports name and requires tools + systemPrompt', () => {
 
 test('deny list blocks host tools and never includes preset-owned tools', () => {
   assert.ok(DENY_TOOLS.length >= 60)
-  for (const hostTool of ['stm32_ioc_plan', 'stm32_flash', 'cg', 'lingshu_cg', 'ui_card', 'timeline_tasks', 'cua_run_code', 'see_now', 'serial_scan', 'sessions_read', 'context_compact', 'load_workspace_dependencies', 'plugin_audit', 'codebuddy_ask']) {
+  for (const hostTool of ['stm32_ioc_plan', 'stm32_flash', 'cg', 'lingshu_cg', 'ui_card', 'timeline_tasks', 'cua_run_code', 'see_now', 'serial_scan', 'sessions_read', 'context_compact', 'load_workspace_dependencies', 'plugin_audit', 'codebuddy_ask', 'plugin_market', 'session_send_message']) {
     assert.ok(DENY_TOOLS.includes(hostTool), 'should deny ' + hostTool)
   }
   for (const own of ['read', 'write', 'edit', 'apply_patch', 'glob', 'grep', 'pwsh', 'job_list', 'skill', 'subagent', 'subagent_fork', 'ask_user_question', 'todo_write', 'web_search', 'web_fetch', 'present', 'read_image', 'list_agents', 'send_message', 'wait_agent']) {

@@ -114,6 +114,22 @@ test('code-review skill exists with valid frontmatter and the evidence workflow'
   assert.ok(s.includes('leaving the table only in the ledger, does NOT satisfy this'), 'ledger-only guard table does not count')
   assert.ok(triageSrc.includes('--ledger <out.json>'), 'triage usage must mention --ledger')
   assert.ok(triageSrc.includes('buildLedgerSkeleton'), 'triage must export ledger skeleton builder')
+  // v7.14: tighten trigger lists, mode-switch cleanup clues (section E), prep/budget discipline and stale-scratch hygiene
+  assert.ok(s.includes('step 1 loads ONLY the `code-review` skill'), 'step 1 must load only code-review skill')
+  assert.ok(s.includes('prep (triage + ledger skeleton + 2-3 large parallel reads) targets <=~10 steps'), 'prep step target must be explicit')
+  assert.ok(s.includes('ignore and overwrite it - never read old scratch/ledger artifacts as hints'), 'old scratch/ledger must be ignored')
+  assert.ok(s.includes('settle candidates and run the DISPROVE pass BEFORE writing final finding ids'), 'settle findings before final ids')
+  assert.ok(s.includes('collect candidates and run the DISPROVE pass first, then assign final ids once'), 'ledger ids assigned once after disproof')
+  assert.ok(s.includes('Trigger list = verified entries only'), 'trigger list evidence rule required')
+  assert.ok(s.includes('a helper that loops over every instance (or clears every per-instance flag) does NOT share the single-instance bug'), 'sibling all-instance handler counterexample required')
+  assert.ok(s.includes('must NOT simultaneously be marked `checked-no-issue` for that same defect'), 'trigger vs triage checked-no-issue contradiction must be ruled out')
+  assert.ok(s.includes('Triage section E lists state-reset callees'), 'section E must be referenced by mode-switch sweep')
+  assert.ok(s.includes('treat every E line as a worklist item'), 'E lines are a worklist')
+  assert.ok(s.includes('Every trigger entry must be one you traced to the bad state'), 'report schema must require traced triggers')
+  assert.ok(triageSrc.includes('Mode-switch cleanup clues'), 'triage must emit mode-switch clue section E')
+  assert.ok(triageSrc.includes('modeSwitchClues'), 'triage must compute modeSwitchClues')
+  assert.ok(triageSrc.includes('isStateResetName'), 'triage must detect state-reset callees')
+  assert.ok(triageSrc.includes('sibling command handlers may clear state differently'), 'triage footer must warn about sibling handlers')
 })
 
 test('coding preset wires the bundle skills dir into skill-filesystem', () => {

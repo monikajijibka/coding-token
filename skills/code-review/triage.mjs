@@ -9,6 +9,8 @@
  *   C. project functions called from >=2 distinct functions   (low-level writer / gate candidates)
  *   D. guard-bypass clues: writer-like callees whose callers mix a wrapper-candidate
  *      (a caller that itself has >=2 callers) with other/direct callers (heuristic)
+ *   E. mode-switch cleanup clues: state-reset callees (coast/stop/clear/reset/...) called by
+ *      helpers whose names look single-channel / open-loop / mode-switch (heuristic)
  *
  * Reading aid for the guard-bypass pass; it never decides a bug.
  */
@@ -21,9 +23,21 @@ const CONTROL = new Set(['if', 'for', 'while', 'switch', 'do', 'else', 'return',
 // Name-based hints only (camelCase and snake_case both tolerated): a callee whose name
 // mentions one of these operations is more likely to write hardware/state or gate it.
 const WRITER_LIKE_TOKENS = new Set(['write', 'send', 'put', 'tx', 'transmit', 'set', 'clear', 'reset', 'coast', 'stop', 'enable', 'disable', 'start', 'task', 'kick', 'latch', 'update', 'apply'])
+function nameTokens(name) {
+  return name.replace(/([a-z0-9])([A-Z])/g, '$1_$2').toLowerCase().split('_')
+}
 function isWriterLike(name) {
-  const tokens = name.replace(/([a-z0-9])([A-Z])/g, '$1_$2').toLowerCase().split('_')
-  return tokens.some(t => WRITER_LIKE_TOKENS.has(t))
+  return nameTokens(name).some(t => WRITER_LIKE_TOKENS.has(t))
+}
+// Heuristic for "state reset" writers (coast/stop/clear/reset/disable/zero/off) and for callers
+// whose names look like single-channel or mode-switch helpers (solo/single/manual/mode/open/channel...).
+const STATE_RESET_TOKENS = new Set(['coast', 'stop', 'clear', 'reset', 'disable', 'zero', 'off'])
+const MODE_HELPER_TOKENS = new Set(['solo', 'single', 'manual', 'mode', 'channel', 'open', 'openloop', 'override', 'direct'])
+function isStateResetName(name) {
+  return nameTokens(name).some(t => STATE_RESET_TOKENS.has(t))
+}
+function isModeSwitchName(name) {
+  return nameTokens(name).some(t => MODE_HELPER_TOKENS.has(t))
 }
 
 function walk(root) {
@@ -236,8 +250,18 @@ export function analyze(roots) {
     const otherCallers = f.callers.filter(c => c.role !== 'wrapper-cand')
     if (wrapperCallers.length && otherCallers.length) guardBypassClues.push({ callee: f.name, def: f.def, wrapperCallers, otherCallers })
   }
+  // E clues: a state-reset writer called by a helper whose name looks like a single-channel /
+  // open-loop / mode-switch helper. The helper may reset only the new mode's fields and leave
+  // the previous mode's targets/timers/integrators alive -> stale state when switching back.
+  const modeSwitchClues = []
+  for (const f of annotatedCallerFunctions) {
+    if (!isStateResetName(f.name)) continue
+    const modeCallers = f.callers.filter(c => isModeSwitchName(c.fn))
+    if (modeCallers.length) modeSwitchClues.push({ callee: f.name, def: f.def, callers: modeCallers })
+  }
+  modeSwitchClues.sort((a, b) => a.callee.localeCompare(b.callee))
 
-  return { roots, files: files.length, declaredNotDefined, multiWriterGlobals, multiCallerFunctions: annotatedCallerFunctions, guardBypassClues }
+  return { roots, files: files.length, declaredNotDefined, multiWriterGlobals, multiCallerFunctions: annotatedCallerFunctions, guardBypassClues, modeSwitchClues }
 }
 
 /** Ledger skeleton: findings/guards empty; triage = 1 header line + one `group|name||` line per A/B/C entry. */
@@ -303,7 +327,18 @@ export function formatReport(res, limit = 60) {
     if (clues.length > limit) out.push('... (+' + (clues.length - limit) + ' more; raise --limit)')
   }
   out.push('')
-  out.push('Next: for each guard/gate you saw, check its writer/caller list above; a guarded wrapper is not the only writer. Give EVERY A/B/C entry a disposition (finding or checked-no-issue + reason) - do not silently skip any; keep it cheap (one line from notes; deep-check only writer-like C entries whose callers include a guard/wrapper). Section D is only a clue: wrapper-cand = a caller that itself has >=2 callers; compare it with the other callers and verify each one goes through the same guard (a direct task/ISR/callback caller is a bypass candidate). An RMW race needs another context writing the SAME register (BSRR/ODR != CRL/CRH).')
+  const modeClues = res.modeSwitchClues || []
+  out.push('## E. Mode-switch cleanup clues (' + modeClues.length + ') - heuristic: state-reset callee called by a single-channel / mode-switch-looking helper')
+  if (!modeClues.length) out.push('(none)')
+  else {
+    for (const m of modeClues.slice(0, limit)) {
+      const cs = m.callers.map(c => c.fn + '(' + c.file + ':' + c.line + ')').join(', ')
+      out.push('- ' + m.callee + ' [' + m.def.file + ':' + m.def.line + '] <- ' + cs + ' -> verify the helper clears ALL state the other modes consume (target/step timers/integrators), not only its own mode fields')
+    }
+    if (modeClues.length > limit) out.push('... (+' + (modeClues.length - limit) + ' more; raise --limit)')
+  }
+  out.push('')
+  out.push('Next: for each guard/gate you saw, check its writer/caller list above; a guarded wrapper is not the only writer. Give EVERY A/B/C entry a disposition (finding or checked-no-issue + reason) - do not silently skip any; keep it cheap (one line from notes; deep-check only writer-like C entries whose callers include a guard/wrapper). Section D is only a clue: wrapper-cand = a caller that itself has >=2 callers; compare it with the other callers and verify each one goes through the same guard (a direct task/ISR/callback caller is a bypass candidate). Section E lists state-reset callees called by mode-switch-looking helpers: open each helper and check it clears ALL state the other modes consume (target/step timers/integrators), not only the fields it sets; sibling command handlers may clear state differently, so when filing a gate/trigger finding list only the entries you traced to the bad state - never generalize by name. An RMW race needs another context writing the SAME register (BSRR/ODR != CRL/CRH).')
   return out.join('\n')
 }
 
