@@ -128,3 +128,7 @@
 ## 2026-12-18 V7.15 实测 + v7.16
 - V7.15 session-81d8e8c9（v4.1-flash/low）：6.80min/37步/输出81.9k/总2.52M（首次 ≤40 步，总 token 较 v7.14 −25.8%）；但首步仍合批加载 2 技能+glob 截断、main.c 5×480 行顺序读、prep22步；ledger 82 条 triage 处置全空（脚本 split 判断 3 段 vs 实际 4 段）却报 A/B/C 全覆盖；4 条 P2 仅 HardFault/Error_Handler 一条真，P2-1 全零应答、P2-3 solo_open_duty 残留、P2-4 PID 反制动均不成立/不可达；TX 绕过被写成 intentional separate channel、预装载降为建议、非锁存单轮回 OK 不动再次漏。
 - v7.16：SKILL 回退到 v7.13 稳定规则集（保留 rc.4 deny 与 triage E 线索），新增大审查 divide-and-verify（≤~8 文件 fast path；≥~12 文件或 ≥6 模块：主线程调度 → 2–3 只读 hunter 并行 JSON 候选 → 每条候选由新上下文独立 verifier 尽力 DISPROVE → 主线程只汇总 CONFIRMED）；新增零依赖 check-ledger.mjs（triage 行数/4 段非空/disposition 合法/finding 引用有效/id 唯一/字段齐全/guards 引用有效；对 v7.15 实盘 ledger 实测 FAIL 164 errors exit1）；README 功能说明同步；测试 62/62；提交推送 main；效果待重跑。
+
+## 2026-12-18 v7.16 修复：skill frontmatter 合法化 + 回归测试
+- 回归：dc3ca7b 的 SKILL.md description 含未加引号 `divide-and-verify: `，js-yaml 报 bad indentation of a mapping entry (3:376)，code-review 技能从技能目录消失；session-637eb902（27 步/11.95min/总 2.96M）无技能可用，未走 divide-and-verify/triage/ledger/校验，仅通用审计（命中预装载、reset/fault 未停车、mpu6050_last 4 声明等；漏 TX 绕过、非锁存单轮回 OK）。
+- 修复：description 改为 `divide-and-verify - ...` 合法纯量（js-yaml OK name=code-review）；review-skill.test 新增零依赖 parseSkillFrontmatter + 负例回归（拒绝未引号 `: `、` #`、重复 key、未闭合引号）；测试 63/63；待新会话确认技能列表含 code-review 后重跑。

@@ -10,6 +10,34 @@ const root = join(here, '..')
 const skillPath = join(root, 'skills', 'code-review', 'SKILL.md')
 const fixture = join(here, 'fixtures', 'quote-sample.c')
 
+// Zero-dependency guard for the YAML frontmatter subset this skill uses: flat `key: value`
+// lines with plain scalars (no unquoted `: ` or ` #`, which js-yaml rejects as mapping/comment).
+// Regression: v7.16 wrote `divide-and-verify: 2-3 ...` in the unquoted description, making
+// the whole skill unparsable while string-matching tests still passed.
+function parseSkillFrontmatter(s) {
+  assert.ok(s.startsWith('---\n'), 'frontmatter must open with --- on its own line')
+  const end = s.indexOf('\n---', 4)
+  assert.ok(end > 0, 'frontmatter must close with --- on its own line')
+  const meta = {}
+  for (const raw of s.slice(4, end).split('\n')) {
+    if (!raw.trim()) continue
+    const m = raw.match(/^([A-Za-z0-9_-]+): (.*)$/)
+    assert.ok(m, 'frontmatter line must be "key: value": ' + raw.slice(0, 60))
+    const key = m[1], value = m[2]
+    assert.ok(!(key in meta), 'duplicate frontmatter key: ' + key)
+    if (value.startsWith('"') || value.startsWith("'")) {
+      const q = value[0]
+      assert.ok(value.length >= 2 && value.endsWith(q), 'quoted scalar must close: ' + key)
+      meta[key] = value.slice(1, -1)
+    } else {
+      assert.ok(!value.includes(': '), 'unquoted YAML scalar must not contain colon-space: ' + key)
+      assert.ok(!value.includes(' #'), 'unquoted YAML scalar must not contain " #": ' + key)
+      meta[key] = value
+    }
+  }
+  return meta
+}
+
 test('code-review skill exists with valid frontmatter and the evidence workflow', () => {
   assert.ok(existsSync(skillPath), 'skills/code-review/SKILL.md must exist')
   const s = readFileSync(skillPath, 'utf8')
@@ -156,6 +184,20 @@ test('coding preset wires the bundle skills dir into skill-filesystem', () => {
   assert.ok(patch.includes("resolve('dsh-coding-token/package.json')"), 'bundle skills dir must be a customSkillDir')
   const pkg = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'))
   assert.ok(pkg.files.includes('skills'), 'package.json files must ship skills/')
+})
+
+test('skill frontmatter parses as YAML plain scalars and rejects the unquoted colon-space regression', () => {
+  const meta = parseSkillFrontmatter(readFileSync(skillPath, 'utf8'))
+  assert.equal(meta.name, 'code-review')
+  assert.ok(typeof meta.description === 'string' && meta.description.length > 80, 'description must be non-trivial')
+  assert.ok(meta.description.includes('divide-and-verify'), 'description keeps divide-and-verify wording')
+  // The exact v7.16 regression: unquoted ': ' in the description made js-yaml fail.
+  assert.throws(() => parseSkillFrontmatter('---\nname: code-review\ndescription: use divide-and-verify: 2-3 hunters\n---\n'), /unquoted YAML scalar must not contain colon-space/)
+  assert.throws(() => parseSkillFrontmatter('---\nname: code-review\ndescription: foo # comment\n---\n'), /unquoted YAML scalar must not contain/)
+  assert.throws(() => parseSkillFrontmatter('---\nname: code-review\nname: dup\ndescription: ok\n---\n'), /duplicate frontmatter key/)
+  assert.throws(() => parseSkillFrontmatter('---\nname: "code-review\ndescription: ok\n---\n'), /quoted scalar must close/)
+  // Quoted scalars with a colon are legal and accepted.
+  assert.equal(parseSkillFrontmatter('---\nname: code-review\ndescription: "x: y"\n---\n').description, 'x: y')
 })
 
 test('quote check: ledger with UTF-8 BOM and extra triage/guards keys parses', () => {

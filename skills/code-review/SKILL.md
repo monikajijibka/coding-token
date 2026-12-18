@@ -1,6 +1,6 @@
 ---
 name: code-review
-description: Use for a read-only code audit or review (several files or a large file), especially firmware/embedded or safety-critical code. Default is a fast single-agent audit with a targeted high-yield bug checklist, quote-verified findings (no fabricated defects), and a per-file verdict table. Large reviews (>=~12 files or >=6 independent modules) use divide-and-verify: 2-3 narrow read-only hunter subagents, an independent fresh-context verifier per candidate, then main-thread aggregation of CONFIRMED findings only. Loading it grants no permission to modify files.
+description: Use for a read-only code audit or review (several files or a large file), especially firmware/embedded or safety-critical code. Default is a fast single-agent audit with a targeted high-yield bug checklist, quote-verified findings (no fabricated defects), and a per-file verdict table. Large reviews (>=~12 files or >=6 independent modules) use divide-and-verify - 2-3 narrow read-only hunter subagents, an independent fresh-context verifier per candidate, then main-thread aggregation of CONFIRMED findings only. Loading it grants no permission to modify files.
 ---
 
 # Code review (fast by default; divide-and-verify for large reviews)
