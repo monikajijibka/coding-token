@@ -124,3 +124,7 @@
 ## 2026-12-18 V7.14 实测 + v7.15
 - V7.14 session-be599eb6（v4.1-flash/low）：6.74min/44步/输出71.1k/总3.40M；成本小幅下降（墙钟−7.7%/总token−11.9%）但首步 skill+glob 合批、main.c 200行顺序读、reads 63、先写5条再删2条重编号再verify，纪律失败；最终 ledger 3 findings/guards 6/verify 3/3 合规；命中 TX 绕过/预装载/HardFault；非锁存 fault 单轮回 OK 不动在推理中发现却按 accepted design 豁免（回退），solo_open_duty 推理证明不可达未立项；无新造误报。
 - v7.15：SKILL 修 accepted-design 豁免（policy comment 不豁免 OK-without-action）、成本硬格式（首步仅 skill、≤400行分块同一Promise.all、inspect ≤~15k、禁顺序200行、候选不进 ledger 直到 DISPROVE 完成）、严重度口径（IWDG 兜底 CPU fault 默认 P2）、E 不可达不立项；基准文档移除 solo_open_duty 必中项；review-skill +20 断言；57/57；效果待重跑。
+
+## 2026-12-18 V7.15 实测 + v7.16
+- V7.15 session-81d8e8c9（v4.1-flash/low）：6.80min/37步/输出81.9k/总2.52M（首次 ≤40 步，总 token 较 v7.14 −25.8%）；但首步仍合批加载 2 技能+glob 截断、main.c 5×480 行顺序读、prep22步；ledger 82 条 triage 处置全空（脚本 split 判断 3 段 vs 实际 4 段）却报 A/B/C 全覆盖；4 条 P2 仅 HardFault/Error_Handler 一条真，P2-1 全零应答、P2-3 solo_open_duty 残留、P2-4 PID 反制动均不成立/不可达；TX 绕过被写成 intentional separate channel、预装载降为建议、非锁存单轮回 OK 不动再次漏。
+- v7.16：SKILL 回退到 v7.13 稳定规则集（保留 rc.4 deny 与 triage E 线索），新增大审查 divide-and-verify（≤~8 文件 fast path；≥~12 文件或 ≥6 模块：主线程调度 → 2–3 只读 hunter 并行 JSON 候选 → 每条候选由新上下文独立 verifier 尽力 DISPROVE → 主线程只汇总 CONFIRMED）；新增零依赖 check-ledger.mjs（triage 行数/4 段非空/disposition 合法/finding 引用有效/id 唯一/字段齐全/guards 引用有效；对 v7.15 实盘 ledger 实测 FAIL 164 errors exit1）；README 功能说明同步；测试 62/62；提交推送 main；效果待重跑。
