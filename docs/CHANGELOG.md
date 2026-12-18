@@ -407,3 +407,183 @@ pstack 来源（用户指明的网上资料）：<https://github.com/poteto/plug
 - **重跑表现（无技能，仅通用审计）**：27 步 / 11.95 min（716.8 s）/ 输出 98,247 / input 136,109 / cacheRead 2,729,472 / 总 2,963,828；7 个大推理步共 87,297（88.9%）；main.c 400 行分块读 7 次；可见报告 7,215 字，按「高/中」列建议、无 P0/P1/P2、无 ledger/coverage/Guard 表/verify。命中：PWM 预装载（高，机理描述正确）、reset 命令未先 all_stop、Error_Handler/HardFault 未停电机且 IWDG 启动晚、`mpu6050_last_*` 4 声明无定义、enc_total 有符号溢出 UB、g_fault_all_stopped 只写不读、`_write` 依赖未定义 `__io_putchar`；新发现 pause/resume 后首拍 RPM 尖峰（`control_loop_resume` 不重同步 `enc_last`，已核成立）、SWD telemetry 先 `seq++` 后写字段的撕裂风险（代码顺序属实）、PID anti-windup 未计 `max_duty_slew` 限幅等。漏：TX 绕过（uart_write 0 次）、非锁存 fault 下单轮 duty/sp/step 回 OK 却被 fault_stop_all 全停、solo_open_duty、四类 sweep/Guard 表/引文校验。抽查未见明显编造的高/中项。
 - **修复**：description 改为合法 YAML 纯量 `use divide-and-verify - 2-3 narrow ...`，语义不变；js-yaml 实测 `YAML OK name=code-review descLen=562 keys=name,description`。`test/review-skill.test.mjs` 新增零依赖 `parseSkillFrontmatter()`（只接受 `key: value` 平面标量；拒绝未加引号标量中的 `: ` 或 ` #`、重复 key、未闭合引号）与 1 个回归测试（旧版 `divide-and-verify: 2-3` 写法必须抛错；带引号的 `"x: y"` 允许）；`node --test --test-isolation=none test/` → **63/63**。
 - 未改 persona/profile/其它预设/README，未重启；**v7.16 真实效果仍需重跑验证**：重跑前先确认新会话 available_skills 中出现 `code-review`（否则仍是技能未加载，不是工作流效果）；之后重点看 hunter/verifier 是否真实发生、CONFIRMED-only、check-ledger/verify-quotes 实跑、TX 绕过/预装载/非锁存单轮回 OK 命中与主+子 agent 总 token/墙钟。
+
+## 2026-12-18 V7.16 有效重跑实测（session-dc0f2fd2）+ v7.17：路由/验证门禁与 accepted-design 复发修复
+
+### V7.16 有效重跑实测（workbuddy / deepseek-v4.1-flash / low，maxTokens 32768）
+- 有效性：hotfix 生效，可用技能 14 个含 `code-review`；第 1 步 `tools.skill(code-review)` 返回完整 26,123 字符 v7.16 指令（含 Routing by size / 9–11 files / divide-and-verify）。全程 28 次 run_code、55 次 PTC 派发（skill 2 / glob 9 / pwsh 10 / read 33 / write 1），tool/result 与 dispatch isError 均 0。
+- 成本：3.75 min（225.265 s）/ 29 步 / 输出 37,190 / input 111,588 / cacheRead 2,259,584 / 总 2,408,362；5 个 >3k 输出步合计 30,901（83.1%）。对比 v7.13（43 步/7.30 min/输出 78,839/总 3,864,504）：墙钟 −48.6%、输出 −52.8%、总 −37.7%；对比 v7.15（37 步/6.80 min/输出 81,867/总 2,524,446）：墙钟 −44.8%、输出 −54.6%、总 −4.6%；对比无效重跑（27 步/11.95 min/输出 98,247/总 2,963,828）：总 −18.7%。三组历史数字均从原始 zstd 日志复算，与本文件/VERIFICATION 记录一致。
+- 合规：triage.mjs 扫描 18 文件（A=4 B=29 C=49）并生成 skeleton；ledger 14,674 字节、82 条处置全非空（81 checked-no-issue + 1 finding:P2-3）、guards 12；check-ledger 实跑 `ledger: OK (findings 3, triage 82, guards 12)` exit 0；verify-quotes `3/3 pass` exit 0；报告含 coverage summary、12 行 Guard 表、稳定 id P1-1/P2-2/P2-3 且与 ledger 一致。
+- **divide-and-verify 未执行**：subagent 调用 0、hunter 0、verifier 0，无子会话；主线程自行分 8 段读 main.c 并逐个读其余文件。用户截图范围是 Core/Inc 文件夹 + Core/Src 10 个 .c + Startup 文件夹；triage 输出 files scanned: 18，实际读 18 个 Core 文件 + mx_check 的 syscalls/sysmem。step 9 推理却写 “<=~12 files, fast path says one agent”，只数 10 个 .c；报告自称“小规模审查（10 个文件），快速路径单代理”，与自身 triage 的 18 文件矛盾，且从未读 Startup、文件表只列 10 个 .c。v7.16 的分治主假设仍未经真实会话检验。
+- 正确性：3 条编号全为真、0 假报——P1-1 四个 fault handler 裸 while(1)（PWM 保持至 IWDG ≈2.5 s；严重度较 v7.13/v7.15 口径偏重一档）；P2-2 PWM 换向预装载（HAL OC1PE–OC4PE 置位、20 kHz、≤50 µs 反向脉冲）；P2-3 遥测直写 uart_write 绕过 TX stall 退避（默认 20 Hz；报告“主循环约 2/3 阻塞”偏轻，超时返回后 g_ms 已前进 100 ms，下一轮会立刻再发）。漏报 1 条真 P2：别轮未锁存 fault 时健康轮单轮 sp/duty/step 回 OK 但下一拍被 any-fault 门控压停；step 23 已识别却把 hold-stop 注释当 accepted design，降级为建议 2。Error_Handler 仅 init 路径（早于 motor_init 启 PWM、USE_FULL_ASSERT 注释）不单独编号合理；mpu6050_last_* 4 项仅 mpu6050.h:31-34 声明、无定义调用，作为契约建议正确。
+
+### v7.17 改动（SKILL.md + triage.mjs + check-ledger.mjs + tests + README 功能说明）
+- **路由绑定全范围并机械化**：SKILL 明确路由计数覆盖用户请求的全部文件（含头文件、启动/汇编、折叠文件夹），不得只数 .c；`triage.mjs --ledger` 骨架自动写入 `files_scanned`（= triage files scanned），新增占位 `route`/`files_requested`/`files_read`/`modules`/`hunters`/`verifiers`；`check-ledger.mjs` 校验这些字段：`files_scanned`/`files_requested`/`files_read` 最大者 ≥12 或 modules ≥6（或 9–11 文件且 modules >1）时禁止 `route:fast`；`divide` 必须有 2–3 个非空 `hunters`、至少一条 `verifiers`，每个编号 finding 必须有匹配的 `CONFIRMED` 记录（含非空 `verifier` 与 `reason`），REFUTED/UNVERIFIED 的候选不得编号；`fast`/`fallback` 必须无 hunters/verifiers；只有 subagent 能力不可用时允许 `route:fallback` 且必须给非空 `fallback_reason`（保留 README 既有回退出口）。
+- **accepted-design 反例恢复（简短版）**：门控/重试策略注释只解释为什么停，不构成对单实例命令回 OK 却被下一拍静默撤销的认可；只有明确接受回显语义的注释/文档才算 accepted design。不再回退整套 v7.15 强措辞/长规则。
+- **严重度稳定**：新增 Fault-handler severity anchor：仅 CPU fault 可达且由独立看门狗兜底的 HardFault/MemManage/BusFault/UsageFault 默认 P2；仅当证明正常输入路径可达或复位前确定性安全失效才升 P1。
+- **报告完整性**：Final report 要求写明 ledger route/scope（files scanned/requested/read、modules、hunters/verifiers 或 fallback_reason）；文件到结论表覆盖请求范围内每个文件，含头文件与非 C 文件，不得只列 .c 或静默省略，未读文件要显式说明。
+- 测试：`check-ledger.test.mjs` 重写/扩展到 10 个用例（fast 大范围/多模块/9–11 多模块拒绝、divide hunters 2–3 与空 verifiers 拒绝、finding 缺 CONFIRMED/REFUTED 编号/空 verifier/reason/坏 verdict 拒绝、纯 REFUTED 大审查通过、fallback 需理由且无假 hunters/verifiers、缺失/畸形 route/scope 字段拒绝，以及原 triage 处置/计数/悬空引用/字段校验）；`triage.test.mjs` 断言新骨架字段与 files_scanned 自动填充；`review-skill.test.mjs` 新增 v7.17 断言（全范围计数、路由/verifier 规则、accepted-design 反例、P2 锚点、全文件表、triage footer 路由提醒），并保留 v7.14/v7.15 长规则不得回归的断言；`node --test --test-isolation=none test/` → **68/68**。
+- 真实 ledger 副本端到端：v7.16 旧 ledger 缺字段 FAIL（7 errors）；补 fast+18/20/20、modules 7 → FAIL（route fast 不允许）；divide 空 hunters/verifiers → FAIL（5 errors）；divide 但 P1-1 标 REFUTED → FAIL（4 errors）；补 2 hunters + 三条 CONFIRMED + 一条 REFUTED → OK exit 0；fallback 无 reason → FAIL；fallback 带 reason → OK exit 0。
+- 未改 persona/profile/其它预设/README 内部记录（README 仅对外功能说明同步）；未重启 DSH；**本地修改，未推送 GitHub（用户自行更新远端）**；v7.17 实际重跑效果待验证（重点看：同题是否进入 divide、2–3 hunters 与独立 verifier 是否真发生、非锁存 fault 单轮回 OK 是否恢复编号、Startup/头文件是否进入文件表与范围计数、主+子 agent 总成本）。
+
+## 2026-12-18 v7.18：借鉴 deep-ptc-mode 的上游契约漂移防护、Persona 对齐、focus fail-open
+
+### 依据
+- 只读调研 dsh-deep-ptc-mode v2.9.9（报告 docs/workflow/audit/dsh-deep-ptc-mode-borrow.md）：其 preset 运行时从官方 ptc/base 声明派生并继承上游改名/增删、快照回退、按签名重建/验证后替换、行级健康诊断/安全模式、可选层 fail-open、动态工具策略等。coding-token 现阶段刻意保持精简静态 preset，本轮只借低风险 P0：上游契约快照/漂移测试、Persona 单一事实源、focus fail-open；运行时动态派生与 allowlist 工具策略改写（P1）未做，待另行确认。
+- 顺带发现真实漂移：1) cordis.patch.yml:44 persona 仍写 `no subagents <=~12 files`，与 SKILL v7.17 “≥~12 文件或 ≥6 模块 MUST divide” 冲突；2) v7.17 实测会话 session-3d8e0590 的 Coding SDK 实际可见 25 个工具，其中 `cua_run_code` 已在 DENY_TOOLS 却仍可见（per-agent 注册屏蔽不到），`stm32_wave`/`stm32_wave_action` 未在 DENY 却可见；两者记入观察基线/告警，静态名单未在本轮扩大改动（动态工具策略留 P1）。
+
+### 改动
+- `compatibility.json`：mode static、sources（官方 `@deepseek-ai/dsh-web-app/presets/ptc.patch.yml`、`@deepseek-ai/dsh-base/cordis.patch.yml`）、verifiedUpstream `0.3.0-rc.4`、observedOn `2026-12-18`、snapshots（ptc/base/surface 路径与 sha256）。
+- `test/fixtures/upstream/ptc.patch.yml`（138 行，7,306 字节，sha256 `79beac32279a727eb87dff00d0711b0ab993bd2ce079a93c503144692b28f92a`；与 deep-ptc-mode 记录的 rc.3 快照哈希相同，说明 rc.4 该声明未变）与 `base.cordis.patch.yml`（22,803 字节，sha256 `846fdee7e4847b661d906fdd6fc08c0d267bdade2826da06679a91c91ad7e3fb`）由本机 DSH 0.3.0-rc.4 的 `app.asar` 按字节提取；`surface.json`（sha256 `b67e71e0251f2111018e6574b97b45a3e3526f7b9e449ab06a941a734e43e8c3`）记录 60 个已知官方工具分类（22 available / 30 not-mounted / 8 denied）、19 个官方 prompt 段落（3 hidden / 16 visible）、7 个官方 context 名、4 个 runtime/plugin 段落、observedVisibleTools 25、knownResidualVisibleTools [`cua_run_code`] 与来源说明（官方包源码扫描 + v7.17 会话 system/message 的 ToolArgsMap keys）。
+- `upstream-contract.js`：零依赖校验模块 + CLI（`node upstream-contract.js` / `npm run check:upstream`）。校验快照 sha256、verifiedUpstream 与 surface 一致；coding-token 引用的 21 个官方模块都在 111 个上游模块中；60 个官方工具分类与当前 `DENY_TOOLS`/observedVisibleTools 推导一致；19 个官方段落分类与 `HIDE_SECTIONS` 一致，隐藏段落必须有官方或 runtime/plugin 已知来源；残留可见工具只 warn（`cua_run_code`）。未知官方工具/段落未分类、模块引用缺失、快照哈希/版本漂移、DENY/HIDE 与 fixture 不一致 → FAIL/exit 1。
+- `focus.js` fail-open：新增 `createWarnOnce(ctx)`（优先 `ctx.logger.warn`，否则 `console.warn`，同一 label 只告警一次）。`system-prompt/assemble` 与 `agent/request` 先 `await next()` 在 guard 外（宿主错误原样抛出），只用 try/catch 包住自己的过滤/封顶转换并在失败时返回宿主原 assembly/callConfig；`session/event` 进度跟踪失败 warn 并忽略事件；`coding:progress-reminder` 的 text 失败返回空串（每请求永不抛）。
+- Persona 对齐：cordis.patch.yml:44 的 `(fast default: one agent; no subagents <=~12 files; end with the guard-bypass pass)` 改为 `(skill owns routing/divide-and-verify rules; end with the guard-bypass pass)`；路由阈值只在 `skills/code-review/SKILL.md` 维护。persona 内容长度 4491→4484（仍在 4500 预算内）；focus.test 旧阈值断言改为“含 skill owns routing...，不含旧阈值/旧 fast default”。
+- `package.json`：新增 scripts `test`（node --test --test-isolation=none test/）与 `check:upstream`（node upstream-contract.js）；`files` 增加 `upstream-contract.js`、`compatibility.json`；包版本仍 0.1.0（Coding 版本 v7.18 记录在文档）。README 仅同步对外功能/环境要求/测试覆盖/已知局限，不写内部实测记录。
+
+### 验证
+- `npm run check:upstream` → `upstream contract: OK (verifiedUpstream 0.3.0-rc.4; patch modules 21/111; official tools 60; visible tools 25; official sections 19; hidden 7)` exit 0；输出 1 条 WARN：`residual visible-but-denied tool: "cua_run_code" ... (known v7.18 drift; candidate for the P1 tool-policy work)`。
+- `npm test` → **79/79 pass**（原 68 + `upstream-contract.test.mjs` 8 + focus fail-open 3）。上游契约负例覆盖：失效官方模块引用 FAIL、快照哈希漂移 FAIL、未分类官方工具/段落 FAIL、DENY 移除 `plugin_market` 处理漂移 FAIL、未知隐藏段落/取消隐藏 `timeline:planning` FAIL、新增残留可见 `ui_card` WARN、verifiedUpstream 不一致 FAIL、模块解析只认 `@deepseek-ai/*`。
+- focus 正/负例：assemble 过滤 malformed sections 失败回退原 assembly 且只告警一次；agent/request cap 读取失败回退原 callConfig；进度事件 data/context 读取失败不抛且后续正常提醒仍工作；宿主 `next()` 抛错原样传播且不被当作自有降级；健康路径过滤/封顶/提醒保持不变。
+- 未做/待验证：运行时动态派生 Coding preset、DENY_TOOLS→allowlist/动态工具策略改写均未实施；未重启 DSH、未开真实 Coding 会话重跑 persona/fail-open 改动；静态快照不会自动跟随未来 DSH 升级，升级后需重新核对并更新 compatibility fixtures；仅本地修改，未提交/未推送 GitHub（用户自行更新远端）。
+
+## 2026-12-18 v7.19（P1-A 工具可见面正向策略 + P1-B 运行时动态派生 Coding preset）
+
+### P1-A：工具可见面修复（残留泄漏清零）
+- **正向允许清单** `tool-policy.js`：`ALLOW_TOOLS` 仅保留 Coding 需要的 26 个宿主工具（apply_patch、ask_user_question、bash/pwsh 平台适配、edit、enter/exit_worktree、glob、grep、interrupt_agent、job_kill/job_list/job_output、list_agents、list_subagent_models、present、read、read_image、send_message、skill、subagent、subagent_fork、wait_agent、web_fetch、web_search、write）；任何未来新增工具默认隐藏。`allowedToolsForPlatform()` 在 Windows 去掉 bash、其它平台去掉 pwsh。`HIDDEN_PER_AGENT_TOOLS=['cua_run_code']`。旧 `DENY_TOOLS`（67 项）保留为 `LEGACY_DENY_TOOLS` 仅当 allow 被宿主拒绝时的回退，并补上之前漏掉的 `stm32_wave`/`stm32_wave_action`。
+- `focus.js`：`installToolPolicy()` 先 `restrict({allow: allowedToolsForPlatform()})`；若宿主拒绝（旧宿主/尚未注册的工具）则告警一次并退回 legacy deny。无论哪条路径都注册 `ctx.tools.guard`：只允许 `ALLOW_TOOLS` + `run_code`，`cua_run_code` 等直接注册在 agent scope 的工具执行时一律拒绝（restrict 看不到 own contributions，guard 是执行侧兜底）。
+- **自定义过滤 PTC root** `tool-registry.js`（export `./tool-registry`，预设行 `tool-registry-ptc` 指向 `dsh-coding-token/tool-registry`）：用 `importHostModule('@deepseek-ai/dsh-tool-registry-ptc')` 取得官方 `PtcToolRegistry`，子类重写 `bindings(scope,toolStep)` 只保留 `allowedToolsForPlatform()` 中的定义 —— SDK 提示与运行时程序绑定均由该方法派生，因此 per-agent 注入的 `cua_run_code` 不再出现在 Coding SDK/`tools` 中；模块形状异常时退回官方 apply（告警）。`host-runtime.js` 负责宿主模块/`js-yaml` 解析（优先 `import.meta.resolve`，再以 `@deepseek-ai/dsh-web-app/package.json` 为锚做 createRequire，并逐级找 hoisted js-yaml）；package.json 新增 peerDependencies `@deepseek-ai/dsh-web-app`、`@deepseek-ai/dsh-tool-registry-ptc`（对齐 deep-ptc-mode 的 linked-install 宿主路由方式）。
+- **基线/契约更新**：`surface.json` 修正 observedVisibleTools 为 v7.17 实测完整 **28** 个（补回之前正则漏掉的零参数 Record 工具 list_agents/exit_worktree/job_list）；knownOfficialTools 补入官方 `cua_run_code` 共 **61**；`officialToolsByHandling` 改为 allowed 26 / filtered 34 / hidden-per-agent 1；记录 knownLegacyLeaks=`cua_run_code, stm32_wave, stm32_wave_action`；`knownResidualVisibleTools=[]`；`expectedVisibleToolsWindows` 25 个。upstream-contract.js 重写为正向策略检查：静态回退引用的官方模块、allow∩hidden 冲突、官方工具分类漂移、历史泄漏重新放行、expected windows 漂移、官方段落/HIDE_SECTIONS 漂移、knownResidual 才 WARN。
+
+### P1-B：运行时动态派生 Coding preset（借鉴 dsh-deep-ptc-mode 2.9.9）
+- **拆分静态定义与 bundle 接线**：`cordis.patch.yml` 仅保留根插件 `coding-token` 行（不再静态挂 `preset-coding`，避免与动态注册 id 冲突）；旧静态预设（18 顶层行）存为 `presets/coding-static.json`，其中 `tool-registry-ptc` 行指向 `dsh-coding-token/tool-registry`。`package.json` exports 增 `./tool-registry`，files 增 `tool-policy.js`、`tool-registry.js`、`host-runtime.js`、`preset-derive.js`、`preset-runtime.js`、`presets`。
+- **纯派生** `preset-derive.js`：`deriveCodingPreset(upstream, staticPreset)` 深拷贝官方插件行并按 id/模块名排除 Coding 有意不挂载的 9 项（tool-schedule、command-goal、tool-goal、planning、delegation/workflow-ptc、delegation/tool-workflow、tool-document、tool-plugin-manager、tool-plugin-market）；替换/合并自有配置——persona prefix（保留官方模块名）、skill-filesystem 追加 Coding 技能目录、compaction/tool-result-pruner 阈值 4096/2048/512、tool-subagent-control 去掉官方 interrupt:false、tool-registry 替换为自定义 root、追加 coding-focus；官方其它行（含后续新增、改名、配置变化）原样继承；关键自有行在官方缺失时自动补插；返回 `{preset, report{source,upstreamRows,derivedRows,replaced,added,excluded,skipped}}`。用真实 rc.4 官方 fixture 解析后派生，结果与 `presets/coding-static.json` **逐字节结构相等**（equal? true），验证规则与旧静态定义完全对齐。
+- **发布器** `preset-runtime.js`：`startCodingPresetPublisher(ctx)` 由 `index.js` 通过可选 `ctx.inject(['agentPresets'], child)` 启动（不阻塞 Host boot、不修改 root apply 的必需 inject）。首次发布后台运行：`registry.readDocument('ptc')` → 解析（`!!js` 解析成 `{__jsExpr}` 供宿主求值）→ 派生 → `registry.register(definition)`，返回 disposer。`checkBeforeResolve` 包装 `registry.resolve`：解析 `coding`（或 defaultId=coding）前等待首次发布并检查声明签名，变化时先重建；上限 5000 ms（setTimeout.unref，无轮询），只影响 Coding。另监听 `loader/volatile-update` 触发同一检查。**回退与 last-good**：声明读不到/为空/解析失败/派生抛错 → 用静态快照发布（source `static-fallback`）；首次派生注册失败 → 回退静态；已有 last-good 时更新注册失败 → `publish()` 先恢复 lastGood（失败再 AggregateError），refresh 保留 last-good（source `last-good`）而非降级；dispose 还原 resolve、退订事件并 unregister。
+
+### 测试与验证
+- `npm test` → **95/95 pass**（v7.17 基线 68 + 新增/迁移 27）：新增 `preset-derive.test.mjs`（6 例：继承新增/改名/配置、自有行替换与排除、模块名排除、缺失自有行补插、malformed 拒绝）、`preset-runtime.test.mjs`（6 例：派生首次发布与 resolve 前刷新、声明缺失静态回退后恢复派生、首次注册失败回退静态/更新失败保留 last-good、dispose 与 volatile-update、checkBeforeResolve 超时/失败忽略/限定 id/还原）、`tool-registry.test.mjs`（5 例：元数据、绑定/SDK 过滤 cua_run_code+stm32_wave*+plugin_market、自定义清单、installFilteredRegistry 挂载与官方 fallback）；重写 upstream-contract.test 7 例；focus.test 迁移并新增 allow 拒绝→legacy deny 回退+guard；plugin.test/review-skill.test 改读静态 JSON 与根 patch。
+- `npm run check:upstream` → `upstream contract: OK (verifiedUpstream 0.3.0-rc.4; static modules 19/111; official tools 61; allow 26; hidden 1; expected visible (win) 25; official sections 19; hidden 7)` exit 0，**无 WARN**。
+- 真实 YAML 冒烟（用 profile js-yaml 注入实际 `parsePresetPatch`）：`ptc.patch.yml` 解析 24 顶层行/33 总行，`!!js` 保留为字符串 `__jsExpr`；派生结果 18 顶层行与静态快照完全相等；缺声明抛 `preset declaration "ptc" not found`。
+- 未重启 DSH、未修改 profile/运行副本/配置、未提交/未推送（远端仍 3581c57，用户自行更新）。**运行效果待新会话验证**：重启/更新后需先在 Coding 会话确认可用工具清单只含期望 25 个（无 cua_run_code/stm32_wave*）、预设由动态派生（日志/source）且静态回退可工作；本轮只有单元/模拟 registry/真实 YAML 解析验证，不能在当前常驻进程中替代真实装载。
+## 2026-12-18 v7.20（corrected 候选强制复验、文件计数与量化纪律、分治预算、发布 source 日志）
+
+### 变更
+- **corrected candidate 强制复验**（`skills/code-review/SKILL.md`、`check-ledger.mjs`）：verifier 对原候选判 REFUTED/UNVERIFIED 但给出 `corrected_claim` 且 `corrected_severity` 为 P0/P1/P2 时，修正版必须作为新候选交给**不同的**独立 verifier 复验（`follows=<原候选标签>`，记录 `corrected_claim`/`corrected_severity`）；只有复验 CONFIRMED 才以编号 finding id 收录，二次仍 REFUTED/UNVERIFIED 仅当无剩余 P0–P2 修正缺陷才可关闭（P3 可作建议）。`check-ledger` 校验 corrected 字段成对、P0–P2 必有跟进、跟进 verifier 必须不同、CONFIRMED 必须为编号 finding、`follows` 悬空/成环报错；既确认 finding 不得无新证据降级或移入建议。
+- **文件计数与量化论证**：`triage.mjs` 骨架新增 `files_unread: []`；`check-ledger` 校验 `files_read + files_unread.length == files_requested`，每项须有非空 `file`/`reason`；`files_read` 只计主线程与子代理实际读取的请求文件，报告文件表去重数必须等于 `files_read`，未读文件（如未构建的 `main_v1.c`）不得计为已读。SKILL 规定速率/时间结论须按触发状态（含 reset/re-init）实际动力学推导，例如 `wheel_restart -> pid_reset` 后 PID 积分从 0 按 `Ki x error` 增长，slew/current/rate limit 只作上界、不得冒充实测增速。
+- **成本收敛与透明度**：SKILL 给 hunter 设硬墙钟（约 180 s 返回 JSON，目标 <=~8 步 / <=~20k 输出 tokens）、最多约 30 s 宽限后 `interrupt_agent` 并换 1–2 个更窄分区，不再等 400–500 s；协调者等待期不深读/不重推 hunter 范围，不轮询（用宽超时 `wait_agent`，`list_agents` 仅在超时或中断/替换决策时用）；报告须披露被中断/替换的子代理数量及修正版 follows 链结果。
+- **preset-runtime 成功 source 日志**（`preset-runtime.js`）：logger 增 `info`；成功/回退/last-good 统一输出 `coding-token: Coding preset published (source=live-official-ptc|static-fallback|last-good; note)`，含 upstreamRows/derivedRows/replaced/excluded 与回退/保留原因；未改既有回退、last-good、超时检查语义。
+- **测试**：`check-ledger.test.mjs` 新增 corrected 链与 files_unread 正/负例；`triage.test.mjs` 断言骨架含 `files_unread: []`；`preset-runtime.test.mjs` 断言成功/刷新/static-fallback/注册失败回退/last-good 的 source 日志；`review-skill.test.mjs` 新增 v7.20 条款断言。
+
+### 验证
+- `npm test` → **100/100 pass**；`npm run check:upstream` → OK exit 0、0 WARN；`git -c core.whitespace=cr-at-eol diff --check` → exit 0。
+- 未重启 DSH、未修改 profile/运行副本/配置、未提交/未推送（HEAD=origin/main=3581c57，用户自行更新远端）。
+- **未验证/待新会话确认**：v7.20 在真实 Coding 会话中的效果（corrected 复验是否被遵循、hunter 预算是否生效、成本是否回落、source 日志实际输出）需用户更新并重启后重跑新会话验证；当前只有单元测试与本地产物证据。
+## 2026-12-18 v7.21（协调者 wait/list 纪律、替换 hunter 硬宽限、per-spawn 台账计数与报告披露）
+
+### 依据
+- session-abc533e9（v7.20 后真实 divide-and-verify 重跑）确认 14 个真实子代理、corrected P2 复验链、20/20 文件实际读取与正确 PID 动力学，但仍暴露：1) 17 次 wait_agent 后有 17 次 list_agents，其中 14 次 wait 返回 `timedOut:false`（本不该再 list）；2) hunter-a 约 197 s 中断合规，但替换后的 hunter-a1/a2 约 240 s 才 interrupt（超过 180+30 s 约 30 s）；3) 最终报告写“两名 main.c hunter 超时中止”，实际 hunter-a/a1/a2 三名均被中断，且未写 hunter/verifier 总数与 corrected P0–P2 follows 链结果；4) 台账把 hunter-a/a1/a2 合并成一条字符串，check-ledger 无法发现少报中断数。
+
+### 变更
+- **SKILL：hunter 硬预算精确到时间戳**：每个 hunter（含每个替换 hunter）从各自 spawn 起算 `warn_at = spawn + 180 s`、`stop_at = spawn + 210 s`；warn_at 发一次 wrap-up，之后 wait 的 timeout 不得超过剩余宽限（≤30 s），到 stop_at 未完成立即 `interrupt_agent`；禁止提前 wrap-up 后继续拖过 stop（记录 240 s 反例）。
+- **SKILL：wait/list 纪律**：`wait_agent` 返回 `timedOut:false` 就是完成/通知，处理它且随后不得调用 `list_agents`；`list_agents` 仅在 wait 超时或 interrupt/replacement 决策前允许（记录 17 wait/17 list、14 次非超时 wait 反例）。
+- **SKILL：每次 spawn 单独记账**：`hunters` 每项为对象 `{name, scope, status: completed|interrupted, replaced_by?}`，一次实际 spawn 一条，禁止把 a/a1/a2 合并成一条；被替换者用 `replaced_by` 指向后面的替换条目；新增 `hunters_spawned`/`hunters_completed`/`hunters_interrupted` 与 `verifiers_spawned`（distinct verifier 身份数）。Stage 1/2/3 与 Final report 第 5 项要求打印 `subagents: hunters_spawned=... completed=... interrupted=... [name -> replaced_by]; verifiers_spawned=...; corrected P0-P2 follows: ...` 披露行，数字必须与 ledger 一致。
+- **check-ledger v7.21**：校验 hunter 对象字段/唯一 name/scope/status、`replaced_by` 只能指向更靠后的已存在条目、completed 不得带非空 replaced_by；interrupted 允许无 replacement（由主线程接管）；校验四项计数与数组/状态/distinct verifier 身份数一致；divide 要求 2–3 个根 hunter（未被任何 replaced_by 指向的条目）；fast/fallback 的 hunters/verifiers 与四项计数必须为空/0。旧版（≤v7.20，hunters 为字符串/合并条目）台账被拒绝（当前工作区旧 v7.20 实盘 ledger 实测 FAIL 8 errors），是有意的 schema 升级。
+- **triage.mjs 骨架**：新增 `hunters_spawned: 0, hunters_completed: 0, hunters_interrupted: 0, verifiers_spawned: 0` 占位并更新 CLI 提示。
+- **测试**：`check-ledger.test.mjs` 新增 v7.21 per-spawn hunter 对象/替换链正负例与四项计数一致性负例；`review-skill.test.mjs` 新增 wait/list、210 s 截止、替换时钟、per-spawn 对象、披露行断言；`triage.test.mjs` 更新骨架 keys/counts 断言。
+
+### 验证
+- `npm test --silent` → **102/102 pass**；`npm run check:upstream --silent` → `upstream contract: OK ...` exit 0、**0 WARN**；`git -c core.whitespace=cr-at-eol diff --check` → exit 0。
+- 旧工作区 v7.20 ledger 用新 check-ledger 实测 FAIL (8 errors)：3 条合并 hunter 字符串 + 缺四项计数 + 根 hunter 数 0，符合预期 schema 升级。
+- 未重启 DSH、未修改 profile/运行副本/配置、未提交/未推送（HEAD=origin/main=3581c57，用户自行更新远端）。
+- **未验证/待新会话确认**：v7.21 在真实 Coding 会话中的行为效果（是否不再冗余 list_agents、替换 hunter 是否在 spawn+210 s 内 interrupt、报告是否打印完整披露行）需用户更新并重启后重跑新会话验证；当前只有单测与本地产物证据。
+## 2026-12-18 v7.22（完整范围枚举与 hunter 210 s 硬中断严格执行）
+
+### 依据
+- session-b96c16f3（v7.21 后真实重跑）验证 wait/list 纪律、per-spawn 对象与披露行、corrected P2 链均生效，但暴露：1) 同一张 Core 目录树截图（Inc/Startup 折叠、Src 展开 10 个 .c）被缩成只审 10 个 `build/Core/Src/*.c`，`files_requested/read=10/10`、triage 只扫 Src 得 A=0，漏掉头文件与启动文件（前两次同类会话按 20 文件处理）；2) hunter-a 在 wrap-up 后用了固定 `wait_agent(30000)`，到约 230 s 才返回 []，超过 spawn+210 s 硬截止约 20 s。
+
+### 变更
+- **SKILL Scope enumeration 新条款**：请求展示文件夹树/截图（含折叠子目录）或说读全部时，`files_requested` 必须是递归枚举的该文件夹全部文件（头文件、源码、启动/汇编），不得缩成展开的 `Src/*.c`，也不得等于 triage 扫描数；triage 必须传入全部请求的源码与头文件目录（示例 `triage.mjs build/Core/Inc build/Core/Src --ledger ...`），不得在请求含 `Inc` 时只跑 Src（否则 A 类头文件检查静默变为 A=0）；`files_scanned` 可小于 `files_requested`；有意不读的范围内旧文件保留在 `files_requested` 并写入 `files_unread`，不得缩小 `files_requested` 排除。
+- **SKILL 210 s 硬截止精确执行**：wrap-up 后计算 `remaining = stop_at - now` 并 `wait_agent({timeout_ms: remaining})`（clamp 1..30000，剩余宽限而非固定 30 s）；wait 返回（无论 timedOut 真假）立即看墙钟，若 hunter 仍在跑且 `now >= stop_at` 立即 `interrupt_agent` 且不得再开新 wait；若尚未到 stop_at 只再等到 stop_at。记录 v7.21 反例（wrap-up ~188 s + wait 30000 让 hunter-a 到 ~230 s）。
+- **SKILL Final report**：第 3 项增加 Scope sanity check（若请求树有 Inc/header 或 Startup 而 ledger 的 files_requested==files_scanned==.c 数且 triage A=0，必须停下重新枚举）；第 7 项明确折叠 Inc/Startup 仍算请求文件夹，文件表必须包含其头文件与启动/汇编。
+- **一致性修正**：SKILL 中 interrupted hunter 的 `replaced_by` 改为“被替换时必须列出、由主线程接管时可省略”，与 v7.21 check-ledger 语义一致。
+- **测试**：`review-skill.test.mjs` 增加 v7.22 断言（scope enumeration、Inc+Src triage 示例、files_scanned <= files_requested、不得缩 scope、remaining grace wait、now>=stop_at 立即 interrupt、230 s/210 s 反例、Scope sanity check、折叠目录仍请求）。
+
+### 验证
+- `npm test --silent` → **102/102 pass**；`npm run check:upstream --silent` → OK exit 0、**0 WARN**；`git -c core.whitespace=cr-at-eol diff --check` → exit 0。
+- 未重启 DSH、未修改 profile/运行副本/配置、未提交/未推送（HEAD=origin/main=3581c57，用户自行更新远端）。
+- **未验证/待新会话确认**：v7.22 在真实 Coding 会话中的效果（是否按 Core 全树计 20 个文件并让 triage 扫 Inc+Src、hunter 是否在 spawn+210 s 内被 interrupt）需用户更新并重启后重跑新会话验证；当前只有单测与本地产物证据。
+## 2026-12-18 v7.23（按评估八项建议逐条加固 code-review）
+
+### 依据
+- 上一轮评估指出：v7.22 后最大问题是审查结论跨轮不稳定（同一工程 HardFault P1→P3、单轮 OK 不动作 P2→无问题），其次才是 Token/速度；并存在旧台账污染、范围缩水、等待边界、技能膨胀、父会话漏计子代理 Token、缺独立评测等结构性缺口。用户认可评估并要求逐条更改。
+
+### 变更（八项建议 + README 清理）
+- **建议1 结论稳定性**：verifier 结果拆 `mechanism`/`reachability`/`severity` 三维（SKILL Stage2 JSON + 规则）；check-ledger 校验三维字段，机制 CONFIRMED 不得因严重度分歧被整体 REFUTED（须 CONFIRM 或带 corrected_claim），机制 CONFIRMED 必须给 severity；严重度须引用稳定锚点（CPU-fault+IWDG 默认 P2）。
+- **建议2 跨模块状态机**：SKILL 新增『State-transition table (mandatory)』——状态机/门控/故障审查强制 `initial state|operation|immediate reply|next tick|final effect` 表，按命令最终效果判定（回 OK 但下一拍被全停仍是缺陷），区分硬锁存/软故障；报告须打印。
+- **建议3 防旧台账污染**：ledger 增 `review_id`（triage --ledger 生成唯一 id）与 `generated_at`；check-ledger 要求 review_id 非空；SKILL 禁止把他轮 ledger/verifiers/hunters 当本轮结果，建议按 `.review-scratch/<review_id>/` 命名空间。
+- **建议4 文件覆盖清单化**：ledger 增 `files` 数组（每请求文件 `{file,total_lines,read_ranges,coverage=complete|partial|unread}`）；check-ledger 校验 complete+partial=files_read、unread=files_unread.length、总数=files_requested、complete 须覆盖 1..total_lines；triage 新增 `enumerateScope`（物理行计数、排除 .git/node_modules）与 `--scope` CLI。
+- **建议5 hunter 等待边界**：SKILL 修正 wait——尊重宿主声明的最小超时，remaining 低于最小值时不发起超截止等待、到 stop_at 立即 interrupt，不再用 1..30000 clamp 补齐导致超时（修正 v7.22 与最小值的冲突）。
+- **建议6 技能精简**：嵌入式『Mandatory source-class sweeps』块拆到 `skills/code-review/references/embedded.md`，SKILL 留指针；review-skill 测试改读 SKILL+references 合并内容，全部既有断言语义保留。
+- **建议7 团队 Token 统计**：stats.js 新增纯函数 `aggregateTeamUsage`/`costPerFinding`/`formatTeamSummary`（主线程+hunters+verifiers 合计、按角色分解、中断浪费、每确认缺陷成本）；代码注释如实标注 live 接线依赖宿主暴露子会话用量，不虚构 API。
+- **建议8 审查能力评测**：新增 `test/review-eval.test.mjs` 固定夹具+答案键（在 test/，非审查目录），覆盖范围枚举/召回/覆盖/严重度/复验/历史污染/误报 7 维机械门禁；如实标注模型推理召回需 live 会话。
+- **README 清理**：移除『本轮只在本地修改且未重启 DSH…尚待新会话验证』等内部开发状态描述，改为对外功能/局限口径；补 v7.23 功能与团队统计局限；内部实测只留本三份文档。
+
+### 验证
+- `npm test --silent` → **115/115 pass**（v7.22 基线 102 + check-ledger 3 + triage 1 + stats 5 + review-eval 4）。
+- `npm run check:upstream --silent` → `upstream contract: OK ...` exit 0、**0 WARN**；`git -c core.whitespace=cr-at-eol diff --check` → exit 0。
+- 未重启 DSH、未改 profile/运行副本/配置、未提交/未推送（HEAD=origin/main=3581c57，用户自行更新远端）。
+- **未验证/待新会话确认**：v7.23 的模型行为效果（三维结论是否稳定、状态表是否产出、范围是否全树、等待是否守最小超时、团队统计 live 接线）需用户更新并重启后重跑新会话验证；当前只有单测/评测夹具与本地产物证据。
+## 2026-12-18 v7.24（严重度锚点机械化、状态转换表入台账、hunter 截止保持、披露完整与并发预检）
+
+### 依据
+- session-e9fa0f1d（v7.23 真实重跑）验证真实 16 子代理、20 文件完整覆盖、review_id、三维 verifier 字段与披露行生效，发现数 5→8；但暴露：1) `P1-1` 的 v-c1 为 `reachability=FAULT_ONLY`、severity=P1，违背 CPU-fault+IWDG 默认 P2 锚点（HardFault 历史 P2→P3→P1 漂移）；2) 报告未输出状态转换表；3) 原 hunter-a/b 被 hunter-c 消息提前唤醒 wait 后未重算截止、无 wrap-up，约 250 s 才 interrupt；4) 披露行 interrupted=3 但漏列被主线程接管的 hunter-a2；5) 一次 verifier 批量启动撞并发上限 8。
+
+### 变更
+- **严重度锚点机械化（check-ledger + SKILL）**：verifier 记录 `reachability=FAULT_ONLY` 且 severity 为 P0/P1 时必须带非空 `escalation_evidence`（已证明的正常输入路径或复位前确定性安全失效），否则报错并提示默认 P2；`UNREACHABLE` 不得编号 P0/P1；verifier JSON 增加 `escalation_evidence?`。
+- **状态转换表入台账**：ledger 新增 `state_transitions` 数组，每行 `{initial, operation, immediate, next, final}` 五个非空字符串；`divide` 必须至少 1 行，`fast/fallback` 允许空数组；triage 骨架加 `state_transitions: []`；check-ledger 校验；SKILL 要求把表填进 ledger 并在报告第 4 项打印渲染表（v7.23 失败：只写规则未产出）。
+- **hunter 截止保持**：SKILL 明确 wait_agent 被某一个 hunter 完成消息提前唤醒时不得重置/延长其余 hunter 的 warn_at/stop_at；立即重算仍在跑的 hunter 截止并逐个在各自 warn_at 发 wrap-up，下一次 wait timeout 取所有运行 hunter 的最小剩余截止；记录 v7.23 反例（hunter-c 在 ~117 s 唤醒 wait，lead 再等 120 s，未给 hunter-a/b 发 wrap-up，约 250 s 才 interrupt）。
+- **披露与接管完整**：interrupted 且无 `replaced_by` 的 hunter 必须写非空 `taken_over_by`（如 lead）；completed 不得带 `replaced_by`/`taken_over_by`；SKILL 披露行要求括号内列出每个 interrupted hunter（`name -> replacement names` 或 `name -> lead-takeover`），不得 interrupted=3 只列 2 个。
+- **并发预检**：SKILL Stage2 要求批量启动 verifier 前先查宿主 active-child limit（如 8）并按空槽分批；`subagent limit reached` 的失败启动不计入 `verifiers_spawned`/records，等槽位释放后重试。
+- **测试**：check-ledger 新增 v7.24 严重度锚点/state_transitions/taken_over_by 正负例；triage 骨架键更新含 state_transitions；review-skill 新增 v7.24 断言；review-eval 增加 FAULT_ONLY P1 无证据、缺 state_transitions 标签场景并补全 baseLedger 的 state_transitions。
+
+### 验证
+- `npm test --silent` → **118/118 pass**（v7.23 基线 115 + check-ledger 3 新用例；triage/review-eval 夹具同步）。
+- `npm run check:upstream --silent` → `upstream contract: OK ...` exit 0、**0 WARN**；`git -c core.whitespace=cr-at-eol diff --check` → exit 0。
+- 未重启 DSH、未改 profile/运行副本/配置、未提交/未推送（HEAD=origin/main=3581c57，用户自行更新远端）。
+- **未验证/待新会话确认**：v7.24 的真实模型效果（FAULT_ONLY 是否被锚定在 P2 或给出 escalation_evidence、state_transitions 是否写入并打印、原 hunter 是否在 210 s 内 interrupt、披露名单是否列全、并发是否预检）需用户更新并重启后重跑新会话验证。
+## 2026-12-18 v7.25（技能精简/按需加载、一次性加载纪律、成本控制与模型披露）
+
+### 依据
+- session-57f12ec6（v7.24 + deepseek-account/deepseek-flash low）审查质量最好（11 findings、0 P1、状态迁移表与 corrected follows 披露完整），但成本显著上升：70 步、21 子代理（其中 18 verifiers）、主线程总 token 6.46M（e9fa 2.86M）、每 finding 587k（e9fa 358k）；skill 工具在同 2 秒内被调用 4 次（2 技能各两次）；hunter-a 在 ~149 s ran out of room；一次 list_agents 发生于非超时通知后/批量启动前（与 wait/list 条款存在张力）；对比还受模型切换混杂。
+
+### 变更
+- **技能正文精简（v7.25）**：`SKILL.md` 45,597 → 32,348 字符（−29.1%）；把台账细节/身份/覆盖清单与门禁命令拆到 `references/ledger.md`（8,000 字符）、高产出清单到 `references/high-yield.md`（2,117）、嵌入式/寄存器/严重度/量化硬规则到 `references/evidence.md`（2,667）、最终报告模板到 `references/report.md`（5,417）；`references/embedded.md`（2,760）保留。核心保留路由、预算、按需读取指针；review-skill 断言改读 SKILL+references 合并内容并新增 core≤34k 断言。
+- **一次性/按需加载纪律**：SKILL 顶部新增强制条款——同一审查只加载一次 `code-review`，不得重复调用 `skill` 或重读同一段落/参考（记录 v7.24 4 次 skill/2 s 反例）；五份 references 各按场景读一次并在核心列出指针。
+- **verifier 预算机械化**：SKILL 规定首轮最多验证 8 个候选、同文件/同机制候选每 verifier 最多打包 2 个、全审查 verifier 会话总数≤12（含 corrected follow-up 与设计复核），低危 P3/设计复核项转未验证建议不 spawn；check-ledger 机械限制每 verifier 身份≤2 条记录、`verifiers_spawned`≤12。
+- **wait/list 例外**：SKILL 允许在批量启动 verifier/hunter 前使用一次 `list_agents` 统计空闲 active-child 槽位（容量预检），消除与 v7.24 并发预检规则的措辞张力。
+- **hunter 输出预算收紧**：~8 步/20k → **~6 步/12k output tokens**，并在临近上限时立即停止阅读返回最佳候选（记录 v7.24 hunter-a ~149 s ran out of room 反例）；180 s/210 s 硬截止不变。
+- **模型/推理档披露与团队统计说明**：SKILL 要求报告写明实际 `provider/model` 与 `reasoningEffort`，模型/推理档变化时须注明、不得把质量/成本差异全归因于流程版本；ledger 增可选 `model`/`reasoning` 字段（若提供须非空，check-ledger 校验）；README 明确 `aggregateTeamUsage` 用于合并已采集的主线程+子代理状态，live 采集仍依赖宿主接口，不虚构 API。
+- **测试**：check-ledger 新增 v7.25 verifier 预算（>12 拒绝、同 verifier 3 条拒绝、2 条允许）与 `model`/`reasoning` 校验用例；review-skill 新增 core≤34k、五份 references 指针、加载一次、预算/容量预检例外/hunter 预算/模型披露断言；review-eval 增加 verifier 超预算场景。
+
+### 验证
+- `npm test --silent` → **120/120 pass**；`npm run check:upstream --silent` → OK exit 0、**0 WARN**；`git -c core.whitespace=cr-at-eol diff --check` → exit 0。
+- 旧 v7.24 的 57f 台账（18 verifiers）用新 check-ledger 实测 **FAIL (1 error)**：`verifiers_spawned (18) exceeds the v7.25 budget of 12 verifier sessions`——符合预期 schema 升级；旧台账未修改。
+- 未重启 DSH、未改 profile/运行副本/配置、未提交/未推送（HEAD=origin/main=3581c57，用户自行更新远端）。
+- **未验证/待新会话确认**：v7.25 的真实模型效果（一次加载后是否减少重复 skill 读取、18→≤12 verifiers 是否降低 token/finding 而不丢关键发现、hunter 是否不再 ran out of room、list_agents 容量预检是否被接受、是否如实写 model/reasoning）需同模型对照重跑新会话验证。
+## 2026-12-18 v7.26（推理档如实披露、任意 P0/P1 升级证据、P3→P2 升级证据、技能再瘦身）
+
+### 依据
+- session-cd761504（deepseek-flash low）：同一 reset 从 57f P2-7 升为 P1-1（NORMAL_INPUT，无新增事实），推理档正确记为 low；`reasoning` 字段 v7.25 尚允许任意非空串。
+- session-579136f0（workbuddy/deepseek-v4.1-flash）：实际 reasoningEffort=max，但 ledger/报告写 default；verifier-2 对 `cand-fault-handlers` 判 REFUTED+corrected P3，verifier-6 自愿 follow-up 确认 CONFIRMED P2-1 却无 escalation_evidence；12 findings 最多但 yaw-hold 从 57f/cd 的 P2 变为设计接受、seq 从 P3 编号降为未验证建议；SKILL 仍调用 4 次（host prune 12,487 权重载）。
+
+### 变更
+- **模型/推理档如实披露（check-ledger + SKILL）**：`model` 若提供必须为 `provider/model`（拒绝裸 `deepseek-flash`）；`reasoning` 若提供必须为实际档位 `off|minimal|low|medium|high|max|unspecified`，拒绝 `default` 占位；报告/SKILL 要求从实际 model/selection 抄录 provider/model 与 reasoningEffort，未暴露才写 `unspecified`。
+- **任意 P0/P1 升级证据**：check-ledger 将 FAULT_ONLY 的 escalation_evidence 要求推广到所有 reachability——任何 P0/P1（含 NORMAL_INPUT）无 `escalation_evidence` 均报错；SKILL 增加稳定 NORMAL_INPUT 锚点：reset/stop 类仅约 20 ms 驱动窗口后复位默认 P2（无新证据不得升 P1）、latent telemetry seq 撕裂默认 P3 建议、yaw-hold deadband 只有注释/文档明确声明才按设计接受且既有 finding 无新可达性证据保持原严重度。
+- **corrected P3→P2 升级证据**：原 verifier REFUTED + corrected_severity=P3、follow-up CONFIRMED 为 P0-P2 时，check-ledger 要求 follow-up 非空 `escalation_evidence`（否则报错）；SKILL divide 参考明确 P3 默认建议、升级需说明理由。
+- **技能再瘦身**：将 hunter budget/wait 纪律、verifier 提示与三维字段、状态表、corrected 链等 divide 细则移入 `references/divide.md`（11,466 字符），SKILL.md 32,348 → 23,704 字符（较 v7.24 45,597 累计 −48.0%，较 v7.25 −26.7%）；核心保留阶段指针与 check-ledger 已强制的预算摘要；review-skill 断言 core≤26k 并新增 v7.26 断言。
+- **测试**：check-ledger 新增 v7.26 模型/推理档、NORMAL_INPUT P1 证据、P3→P2 follow-up 证据 3 组用例；review-skill v7.24/v7.25 断言适配 divide.md 拆分并增加 v7.26 锚点断言。
+
+### 验证
+- `npm test --silent` → **123/123 pass**；`npm run check:upstream --silent` → OK exit 0、**0 WARN**；`git -c core.whitespace=cr-at-eol diff --check` → exit 0。
+- 旧 579 台账用新 check-ledger 实测 **FAIL (2 errors)**：`reasoning=default` 占位、P2-1 跟随 corrected P3 却无 escalation_evidence——与审查结论一致；旧台账未修改。
+- 未重启 DSH、未改 profile/运行副本/配置、未提交/未推送（HEAD=origin/main=3581c57，用户自行更新远端）。
+- **未验证/待新会话确认**：v7.26 真实效果（正确写 max 等推理档与 provider、NORMAL_INPUT P2 不再无证据升 P1、yaw-hold/seq 跨轮稳定、P3→P2 升级有据、divide 参考只读一次、skill 调用减少）需固定模型重跑新会话验证。

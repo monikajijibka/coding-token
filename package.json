@@ -2,6 +2,10 @@
   "name": "dsh-coding-token",
   "version": "0.1.0",
   "type": "module",
+  "scripts": {
+    "test": "node --test --test-isolation=none test/",
+    "check:upstream": "node upstream-contract.js"
+  },
   "description": "Focused coding Agent preset plus token-efficiency observability for DeepSeek Harness.",
   "license": "MIT",
   "repository": {
@@ -18,7 +22,8 @@
     "./locale/*.json": "./locale/*.json",
     "./package.json": "./package.json",
     "./icon": "./icon.svg",
-    "./focus": "./focus.js"
+    "./focus": "./focus.js",
+    "./tool-registry": "./tool-registry.js"
   },
   "files": [
     "index.js",
@@ -30,10 +35,22 @@
     "icon.svg",
     "README.md",
     "focus.js",
+    "tool-policy.js",
+    "tool-registry.js",
+    "host-runtime.js",
+    "preset-derive.js",
+    "preset-runtime.js",
+    "presets",
+    "upstream-contract.js",
+    "compatibility.json",
     "skills"
   ],
   "engines": {
     "dsh": "^0.3.0-rc.2"
+  },
+  "peerDependencies": {
+    "@deepseek-ai/dsh-web-app": ">=0.3.0-rc.1",
+    "@deepseek-ai/dsh-tool-registry-ptc": ">=0.3.0-rc.1"
   },
   "dsh": {
     "bundle": {

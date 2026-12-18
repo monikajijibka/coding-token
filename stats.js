@@ -199,3 +199,65 @@ export function formatSummary(state) {
   }
   return lines.join('\n')
 }
+
+/**
+ * v7.23 team-level token aggregation (pure, synchronous, JSON-safe).
+ *
+ * The `codingTokens` projection folds ONE session. Hunters and verifiers run in
+ * separate child sessions, so a parent-only total under-reports a divide-and-verify
+ * review. This helper combines already-collected per-session states into a team
+ * total, a per-role breakdown, and the tokens burned by interrupted members.
+ *
+ * Live wiring note: collecting each child session's state requires the host to expose
+ * child-session usage to the parent. This function does NOT invent that API; it only
+ * aggregates states handed to it. Until the host provides child usage, callers can
+ * feed it the states they can observe (e.g. from session logs) and the rest is a
+ * documented limitation rather than a fabricated number.
+ *
+ * @param members - array of { role: 'lead'|'hunter'|'verifier'|string, state, interrupted? }
+ *   where `state` is a codingTokens state (or any object with the token buckets).
+ */
+export function aggregateTeamUsage(members) {
+  const buckets = ['inputTokens', 'outputTokens', 'cacheReadTokens', 'cacheWriteTokens', 'reasoningTokens']
+  const zero = () => Object.fromEntries(buckets.map(b => [b, 0]))
+  const totals = zero()
+  const byRole = {}
+  let interruptedTokens = 0
+  let sessions = 0
+  for (const m of Array.isArray(members) ? members : []) {
+    const st = (m && typeof m.state === 'object' && m.state) || {}
+    const role = (m && typeof m.role === 'string' && m.role.trim()) || 'lead'
+    if (!byRole[role]) byRole[role] = { sessions: 0, ...zero() }
+    byRole[role].sessions += 1
+    sessions += 1
+    for (const b of buckets) { const v = num(st[b]); totals[b] += v; byRole[role][b] += v }
+    if (m && m.interrupted === true) interruptedTokens += totalTokens(st)
+  }
+  const total = totals.inputTokens + totals.cacheReadTokens + totals.cacheWriteTokens + totals.outputTokens
+  return { sessions, totals, totalTokens: total, byRole, interruptedTokens }
+}
+
+/** Average team tokens per confirmed finding; null when there is no confirmed finding. */
+export function costPerFinding(team, confirmedFindings) {
+  const n = Number(confirmedFindings)
+  if (!Number.isFinite(n) || n <= 0) return null
+  return team.totalTokens / n
+}
+
+/** Human-readable team summary (parent + subagents), used by reports/tests. */
+export function formatTeamSummary(team, confirmedFindings) {
+  const lines = [
+    'Token usage for the agent team (lead + subagents)',
+    `  sessions: ${team.sessions}; total: ${compact(team.totalTokens)} tokens`,
+    `  prompt: uncached ${compact(team.totals.inputTokens)}, cache read ${compact(team.totals.cacheReadTokens)}, cache write ${compact(team.totals.cacheWriteTokens)}; output ${compact(team.totals.outputTokens)}`,
+    `  interrupted-member waste: ${compact(team.interruptedTokens)} tokens`,
+  ]
+  for (const role of Object.keys(team.byRole).sort()) {
+    const r = team.byRole[role]
+    const t = r.inputTokens + r.cacheReadTokens + r.cacheWriteTokens + r.outputTokens
+    lines.push(`  ${role}: ${r.sessions} session(s), ${compact(t)} tokens`)
+  }
+  const cpf = costPerFinding(team, confirmedFindings)
+  lines.push(`  cost per confirmed finding: ${cpf === null ? 'n/a' : compact(Math.round(cpf)) + ' tokens'}`)
+  return lines.join('\n')
+}

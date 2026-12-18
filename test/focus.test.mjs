@@ -3,14 +3,18 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { dirname, join } from 'node:path'
-import { apply, DENY_TOOLS, HIDE_SECTIONS, name, inject, DEFAULT_MAX_OUTPUT_TOKENS, DEFAULT_PROGRESS_QUIET_STEPS } from '../focus.js'
+import { apply, DENY_TOOLS, ALLOW_TOOLS, HIDDEN_PER_AGENT_TOOLS, LEGACY_DENY_TOOLS, allowedToolsForPlatform, HIDE_SECTIONS, name, inject, DEFAULT_MAX_OUTPUT_TOKENS, DEFAULT_PROGRESS_QUIET_STEPS } from '../focus.js'
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..')
 
 function fakeCtx() {
-  const calls = { restrict: [], sections: [], effects: [], contexts: [] }
+  const calls = { restrict: [], guard: [], sections: [], effects: [], contexts: [], warnings: [] }
   const ctx = {
-    tools: { restrict(filter) { calls.restrict.push(filter); return () => {} } },
+    logger: { warn(...args) { calls.warnings.push(args.join(' ')) } },
+    tools: {
+      restrict(filter) { calls.restrict.push(filter); return () => {} },
+      guard(check) { calls.guard.push(check); return () => {} },
+    },
     systemPrompt: { section(section) { calls.sections.push(section); return () => {} }, context(spec) { calls.contexts.push(spec); return () => {} } },
     effect(fn) { calls.effects.push(fn()); return () => {} },
     on(event, listener) { calls.on = calls.on ?? []; calls.on.push({ event, listener }); return () => {} },
@@ -23,23 +27,41 @@ test('focus plugin exports name and requires tools + systemPrompt', () => {
   assert.deepEqual(inject, ['tools', 'systemPrompt'])
 })
 
-test('deny list blocks host tools and never includes preset-owned tools', () => {
-  assert.ok(DENY_TOOLS.length >= 60)
-  for (const hostTool of ['stm32_ioc_plan', 'stm32_flash', 'cg', 'lingshu_cg', 'ui_card', 'timeline_tasks', 'cua_run_code', 'see_now', 'serial_scan', 'sessions_read', 'context_compact', 'load_workspace_dependencies', 'plugin_audit', 'codebuddy_ask', 'plugin_market', 'session_send_message']) {
-    assert.ok(DENY_TOOLS.includes(hostTool), 'should deny ' + hostTool)
+test('positive allow list keeps only coding tools; legacy deny list remains fallback only', () => {
+  // The legacy list is retained for hosts that reject the positive allow list.
+  assert.equal(DENY_TOOLS, LEGACY_DENY_TOOLS)
+  assert.ok(LEGACY_DENY_TOOLS.length >= 60)
+  for (const hostTool of ['stm32_ioc_plan', 'stm32_wave', 'stm32_wave_action', 'cg', 'lingshu_cg', 'ui_card', 'timeline_tasks', 'cua_run_code', 'see_now', 'serial_scan', 'sessions_read', 'context_compact', 'load_workspace_dependencies', 'plugin_audit', 'codebuddy_ask', 'plugin_market', 'session_send_message']) {
+    assert.ok(LEGACY_DENY_TOOLS.includes(hostTool), 'legacy fallback should deny ' + hostTool)
   }
-  for (const own of ['read', 'write', 'edit', 'apply_patch', 'glob', 'grep', 'pwsh', 'job_list', 'skill', 'subagent', 'subagent_fork', 'ask_user_question', 'todo_write', 'web_search', 'web_fetch', 'present', 'read_image', 'list_agents', 'send_message', 'wait_agent']) {
-    assert.ok(!DENY_TOOLS.includes(own), 'must keep preset tool ' + own)
+  for (const own of ['read', 'write', 'edit', 'apply_patch', 'glob', 'grep', 'pwsh', 'bash', 'job_list', 'list_agents', 'skill', 'subagent', 'subagent_fork', 'ask_user_question', 'web_search', 'web_fetch', 'present', 'read_image', 'send_message', 'wait_agent', 'enter_worktree', 'exit_worktree', 'list_subagent_models', 'interrupt_agent']) {
+    assert.ok(ALLOW_TOOLS.includes(own), 'positive list must keep coding tool ' + own)
   }
-  assert.equal(new Set(DENY_TOOLS).size, DENY_TOOLS.length)
+  // Everything not on the positive list is hidden by default (including the leaks from v7.17).
+  for (const hidden of ['cua_run_code', 'stm32_wave', 'stm32_wave_action', 'plugin_market', 'session_send_message', 'timeline_tasks', 'ui_card', 'todo_write', 'read_mcp_resource', 'team_task_list']) {
+    assert.ok(!ALLOW_TOOLS.includes(hidden), 'must not allow ' + hidden)
+  }
+  assert.deepEqual([...HIDDEN_PER_AGENT_TOOLS], ['cua_run_code'])
+  assert.equal(ALLOW_TOOLS.length, 26)
+  assert.equal(new Set(ALLOW_TOOLS).size, ALLOW_TOOLS.length)
+  const win = allowedToolsForPlatform('win32')
+  assert.ok(win.includes('pwsh') && !win.includes('bash'))
+  const linux = allowedToolsForPlatform('linux')
+  assert.ok(linux.includes('bash') && !linux.includes('pwsh'))
 })
 
-test('apply restricts tools and shadows the host prompt sections with empty text', () => {
+test('apply restricts tools to the positive allow list, adds the execution guard, and shadows host sections', () => {
   const { ctx, calls } = fakeCtx()
   apply(ctx)
   assert.equal(calls.restrict.length, 1)
-  assert.deepEqual(calls.restrict[0].deny, [...DENY_TOOLS])
-  assert.equal(calls.restrict[0].allow, undefined)
+  assert.deepEqual(calls.restrict[0].allow, allowedToolsForPlatform())
+  assert.equal(calls.restrict[0].deny, undefined)
+  assert.equal(calls.guard.length, 1)
+  assert.equal(calls.guard[0]({ name: 'run_code' }), undefined)
+  assert.equal(calls.guard[0]({ name: 'read' }), undefined)
+  assert.match(calls.guard[0]({ name: 'cua_run_code' }), /not available in this preset/)
+  assert.match(calls.guard[0]({ name: 'stm32_wave' }), /not available in this preset/)
+  assert.match(calls.guard[0]({ name: 'brand_new_host_tool' }), /not available in this preset/)
   assert.equal(calls.sections.length, HIDE_SECTIONS.length)
   const names = calls.sections.map(s => s.name)
   for (const expected of ['computer-use:dsh-cua', 'agent-team-playbook:instructions@100', 'timeline:planning', 'ui:deliverable-file-references', 'app:web-surface', 'context:file-reference', 'harness:source']) {
@@ -48,6 +70,22 @@ test('apply restricts tools and shadows the host prompt sections with empty text
   for (const s of calls.sections) assert.equal(s.text, '')
   // orders mirror the upstream sections
   assert.equal(calls.sections.find(s => s.name === 'computer-use:dsh-cua').order, 3000)
+})
+
+test('allowlist rejection falls back to the legacy deny mask while the execution guard still blocks leaks', () => {
+  const { ctx, calls } = fakeCtx()
+  const restrict = ctx.tools.restrict
+  ctx.tools.restrict = filter => {
+    if (filter.allow !== undefined) throw new Error('tools.restrict() names unknown inherited tool "enter_worktree"; known inherited tools: read, write')
+    return restrict(filter)
+  }
+  apply(ctx)
+  assert.equal(calls.restrict.length, 1)
+  assert.equal(calls.restrict[0].allow, undefined)
+  assert.deepEqual(calls.restrict[0].deny, [...LEGACY_DENY_TOOLS])
+  assert.ok(calls.warnings.some(w => w.includes('focus allowlist failed')))
+  assert.equal(calls.guard.length, 1)
+  assert.match(calls.guard[0]({ name: 'cua_run_code' }), /not available in this preset/)
 })
 
 test('assemble listener removes hidden sections from the returned assembly', async () => {
@@ -61,16 +99,58 @@ test('assemble listener removes hidden sections from the returned assembly', asy
   assert.equal(assembly.sections.length, 2, 'input assembly must not be mutated')
 })
 
+test('fail-open: assemble filter falls back to the host assembly on its own failure, but host next() errors propagate', async () => {
+  const { ctx, calls } = fakeCtx()
+  apply(ctx)
+  const entry = (calls.on ?? []).find(e => e.event === 'system-prompt/assemble')
+  const malformed = { sections: null, contexts: [], variables: {}, tools: [] }
+  const out = await entry.listener(malformed, {}, async () => malformed)
+  assert.equal(out, malformed, 'own filter failure must return the host assembly unchanged')
+  assert.equal(calls.warnings.length, 1)
+  assert.match(calls.warnings[0], /system-prompt\/assemble filter failed; falling back to host behavior: assembled\.sections is not an array/)
+  const hostError = new Error('host assemble failed')
+  await assert.rejects(() => entry.listener(malformed, {}, async () => { throw hostError }), error => error === hostError)
+  assert.equal(calls.warnings.length, 1, 'host next() errors are not logged as an own fallback')
+  // warning is emitted once per label, and the healthy path still filters afterwards
+  const healthy = { sections: [{ name: 'computer-use:dsh-cua', text: 'x' }, { name: 'tools:sdk', text: 'ok' }] }
+  assert.deepEqual((await entry.listener(healthy, {}, async () => healthy)).sections.map(s => s.name), ['tools:sdk'])
+  assert.equal(calls.warnings.length, 1)
+})
+
+test('fail-open: agent/request cap falls back to the host callConfig on its own failure, but host next() errors propagate', async () => {
+  const { ctx, calls } = fakeCtx()
+  apply(ctx)
+  const entry = (calls.on ?? []).find(e => e.event === 'agent/request')
+  const hostConfig = new Proxy({ provider: 'p', model: 'm' }, {
+    get(target, prop, receiver) {
+      if (prop === 'maxTokens') throw new Error('cap read failed')
+      return Reflect.get(target, prop, receiver)
+    },
+  })
+  const out = await entry.listener({}, async () => hostConfig)
+  assert.equal(out, hostConfig, 'failed cap must return the untouched host callConfig')
+  assert.equal(calls.warnings.length, 1)
+  assert.match(calls.warnings[0], /agent\/request cap failed; falling back to host behavior: cap read failed/)
+  const hostError = new Error('host request failed')
+  await assert.rejects(() => entry.listener({}, async () => { throw hostError }), error => error === hostError)
+  assert.equal(calls.warnings.length, 1)
+  const ok = await entry.listener({}, async () => ({ provider: 'p', maxTokens: 999999 }))
+  assert.equal(ok.maxTokens, DEFAULT_MAX_OUTPUT_TOKENS)
+})
+
 test('manifest exports ./focus and patch mounts the focus row inside the coding preset', () => {
   const pkg = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'))
   assert.equal(pkg.exports['./focus'], './focus.js')
-  assert.ok(pkg.files.includes('focus.js'))
-  const patch = readFileSync(join(root, 'cordis.patch.yml'), 'utf8')
-  assert.match(patch, /id: coding-focus\n\s+name: 'dsh-coding-token\/focus'\n\s+config:\n\s+maxOutputTokens: 32768/)
-  assert.match(patch, /progressEverySteps: 5/)
-  const m = patch.match(/prefix: \|\n([\s\S]*?)\n          - id: agent-instructions/)
-  assert.ok(m, 'persona block not found')
-  const persona = m[1]
+  assert.equal(pkg.exports['./tool-registry'], './tool-registry.js')
+  for (const f of ['focus.js', 'tool-policy.js', 'tool-registry.js', 'host-runtime.js', 'preset-derive.js', 'preset-runtime.js', 'presets']) assert.ok(pkg.files.includes(f), 'files must list ' + f)
+  const preset = JSON.parse(readFileSync(join(root, 'presets/coding-static.json'), 'utf8'))
+  assert.equal(preset.id, 'coding')
+  const focusRow = preset.plugins.find(row => row.id === 'coding-focus')
+  assert.equal(focusRow.name, 'dsh-coding-token/focus')
+  assert.deepEqual(focusRow.config, { maxOutputTokens: 32768, progressEverySteps: 5 })
+  const registryRow = preset.plugins.find(row => row.id === 'tool-registry-ptc')
+  assert.equal(registryRow.name, 'dsh-coding-token/tool-registry')
+  const persona = preset.plugins.find(row => row.id === 'persona').config.prefix
   assert.match(persona, /Output budget/)
   assert.match(persona, /1-2k output tokens per step/)
   assert.match(persona, /hard-caps each step at 32,768 output tokens/)
@@ -107,8 +187,10 @@ test('manifest exports ./focus and patch mounts the focus row inside the coding 
   assert.match(persona, /Compile\/link claims need real compiler\/linker output/)
   assert.match(persona, /Number only confirmed issues/)
   assert.match(persona, /re-open each P0\/P1's cited lines and try to disprove it/)
-  // v7.6 fast default: single agent up to ~12 files, verify only reported findings, skip archaeology
-  assert.match(persona, /fast default: one agent; no subagents <=~12 files/)
+  // v7.18: routing thresholds live only in the code-review skill; persona must not duplicate stale thresholds
+  assert.match(persona, /skill owns routing\/divide-and-verify rules/)
+  assert.ok(!/no subagents <=~12 files/.test(persona), 'stale routing threshold must stay out of persona')
+  assert.ok(!/fast default: one agent/.test(persona), 'persona must not freeze the old fast-path default')
   assert.match(persona, /Verify only what you report; skip git history\/toolchain/)
   // v7.7: mandatory guard-bypass pass pointer
   assert.match(persona, /end with the guard-bypass pass/)
@@ -131,7 +213,7 @@ test('manifest exports ./focus and patch mounts the focus row inside the coding 
   assert.match(persona, /Hand off in three lines: changed \/ not changed \/ known risks and unverified items/)
   // budget applies to the de-indented persona content the model actually sees;
   // raised 4000->4500 in v7.2 for the review protocol (+~430 chars, ~110 tokens/request)
-  const content = persona.split('\n').map(l => l.replace(/^ {16}/, '')).join('\n')
+  const content = persona
   assert.ok(content.length <= 4500, 'persona content should stay within 4500 chars, got ' + content.length)
 })
 
@@ -230,25 +312,32 @@ test('progress reminder thresholds are configurable and can be disabled', () => 
   assert.match(h.text(), /started this turn with 5 tool steps/)
 })
 
-test('persona numbers stay in sync with focus.js defaults AND yml config (config-drift guard)', () => {
-  const patch = readFileSync(join(root, 'cordis.patch.yml'), 'utf8')
-  const m = patch.match(/prefix: \|\n([\s\S]*?)\n          - id: agent-instructions/)
-  assert.ok(m, 'persona block not found')
-  const persona = m[1]
+test('fail-open: progress tracking and reminder text never throw; the next valid events still work', () => {
+  const h = progressHarness()
+  const badEvent = { type: 'assistant/message', get data() { throw new Error('event data failed') } }
+  assert.doesNotThrow(() => h.listeners[0](h.session, badEvent))
+  assert.ok(h.calls.warnings.some(w => w.includes('progress tracking failed; falling back to host behavior: event data failed')))
+  const badContext = new Proxy({}, { get() { throw new Error('context read failed') } })
+  assert.equal(h.context.text(badContext), '', 'per-request reminder text must return empty string on its own failure')
+  assert.ok(h.calls.warnings.some(w => w.includes('progress reminder context failed; falling back to host behavior: context read failed')))
+  // Host behavior stays healthy after the isolated failures.
+  for (let i = 0; i < DEFAULT_PROGRESS_QUIET_STEPS; i++) h.toolStep()
+  assert.match(h.text(), /started this turn with 5 tool steps and no visible text/)
+})
+
+test('persona numbers stay in sync with focus.js defaults AND static preset config (config-drift guard)', () => {
+  const preset = JSON.parse(readFileSync(join(root, 'presets/coding-static.json'), 'utf8'))
+  const persona = preset.plugins.find(row => row.id === 'persona').config.prefix
+  const focusRow = preset.plugins.find(row => row.id === 'coding-focus')
   const cap = persona.match(/hard-caps each step at ([\d,]+) output tokens/)
   assert.ok(cap, 'persona must state the hard output cap')
   const personaCap = Number(cap[1].replace(/,/g, ''))
   const steps = persona.match(/runtime reminders after (\d+) silent tool steps/)
   assert.ok(steps, 'persona must state the reminder threshold')
   const personaSteps = Number(steps[1])
-  // actual coding-focus.config values in the yml (what the runtime really uses)
-  const ymlCap = patch.match(/maxOutputTokens: (\d+)/)
-  const ymlSteps = patch.match(/progressEverySteps: (\d+)/)
-  assert.ok(ymlCap, 'yml coding-focus.config must set maxOutputTokens')
-  assert.ok(ymlSteps, 'yml coding-focus.config must set progressEverySteps')
-  // three-way: persona == focus.js default == yml config
+  // three-way: persona == focus.js default == static fallback config
   assert.equal(personaCap, DEFAULT_MAX_OUTPUT_TOKENS, 'persona cap must match DEFAULT_MAX_OUTPUT_TOKENS')
-  assert.equal(Number(ymlCap[1]), DEFAULT_MAX_OUTPUT_TOKENS, 'yml config cap must match DEFAULT_MAX_OUTPUT_TOKENS')
+  assert.equal(focusRow.config.maxOutputTokens, DEFAULT_MAX_OUTPUT_TOKENS, 'static preset config cap must match DEFAULT_MAX_OUTPUT_TOKENS')
   assert.equal(personaSteps, DEFAULT_PROGRESS_QUIET_STEPS, 'persona steps must match DEFAULT_PROGRESS_QUIET_STEPS')
-  assert.equal(Number(ymlSteps[1]), DEFAULT_PROGRESS_QUIET_STEPS, 'yml config steps must match DEFAULT_PROGRESS_QUIET_STEPS')
+  assert.equal(focusRow.config.progressEverySteps, DEFAULT_PROGRESS_QUIET_STEPS, 'static preset config steps must match DEFAULT_PROGRESS_QUIET_STEPS')
 })

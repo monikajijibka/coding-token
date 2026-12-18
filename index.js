@@ -13,6 +13,7 @@
 import {
   KEY, STATE_VERSION, emptyState, applyEvent, cacheHitRate, promptTokens, totalTokens, formatSummary,
 } from './stats.js'
+import { startCodingPresetPublisher } from './preset-runtime.js'
 
 export const name = 'coding-token'
 
@@ -174,6 +175,22 @@ export async function apply(ctx) {
         }
       },
     }), 'coding-token: /tokens command')
+  }
+
+  // Publish the Coding preset dynamically from the installed official PTC declaration.
+  // The child starts only once agentPresets is ready; the first publication runs in the
+  // background so apply() never waits for another service or holds the Host boot.
+  if (typeof ctx.inject === 'function') {
+    ctx.inject(['agentPresets'], (presetCtx) => {
+      try {
+        const runtime = startCodingPresetPublisher(presetCtx)
+        if (typeof presetCtx.effect === 'function') {
+          presetCtx.effect(() => () => { void runtime.dispose() }, 'coding-token: stop dynamic Coding preset publisher')
+        }
+      } catch (error) {
+        try { presetCtx.logger?.error?.(`coding-token: dynamic Coding preset publisher failed to start: ${error?.message ?? error}`) } catch {}
+      }
+    })
   }
 }
 

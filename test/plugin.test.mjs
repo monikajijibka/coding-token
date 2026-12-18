@@ -113,18 +113,41 @@ test('manifest declares bundle patch, client entry and valid exports', () => {
   }
 })
 
-test('bundle patch declares the coding preset and the coding-token plugin', () => {
+test('apply wires the dynamic Coding preset publisher behind the optional agentPresets child context', async () => {
+  const { ctx, registered } = fakeCtx()
+  let injected
+  ctx.inject = (deps, callback) => { injected = { deps, callback } }
+  await apply(ctx)
+  assert.deepEqual(injected?.deps, ['agentPresets'])
+  assert.equal(typeof injected.callback, 'function')
+  assert.ok(registered.projections.length === 1, 'projection still registered before preset wiring')
+})
+
+test('bundle patch mounts the root plugin; the static fallback carries the Coding preset rows (dynamic registration owns the id)', () => {
   const patch = readFileSync(join(root, 'cordis.patch.yml'), 'utf8')
   assert.match(patch, /id: coding-token/)
-  assert.match(patch, /id: preset-coding/)
-  assert.match(patch, /id: coding\n/)
-  assert.match(patch, /name: Coding/)
-  // preset has the focused tool set and no goal/schedule tool
-  assert.match(patch, /dsh-tool-fs-search/)
-  assert.match(patch, /dsh-tool-registry-ptc/)
-  assert.match(patch, /thresholdChars: 4096/)
-  assert.doesNotMatch(patch, /dsh-tool-goal/)
-  assert.doesNotMatch(patch, /dsh-tool-schedule/)
+  assert.match(patch, /name: 'dsh-coding-token'/)
+  assert.doesNotMatch(patch, /id: preset-coding/, 'the static preset row must be gone; the root plugin publishes coding dynamically')
+  const preset = JSON.parse(readFileSync(join(root, 'presets/coding-static.json'), 'utf8'))
+  assert.equal(preset.id, 'coding')
+  assert.equal(preset.name, 'Coding')
+  const modules = preset.plugins.map(row => row.name)
+  // focused tool set, custom filtered root, no goal/schedule/plan/workflow/document/plugin-manager rows
+  assert.ok(modules.includes('@deepseek-ai/dsh-tool-fs-search'))
+  assert.ok(!modules.includes('@deepseek-ai/dsh-tool-goal'))
+  assert.ok(!modules.includes('@deepseek-ai/dsh-tool-schedule'))
+  assert.ok(!modules.includes('@deepseek-ai/dsh-tool-document'))
+  assert.ok(!modules.includes('@deepseek-ai/dsh-plan-mode'))
+  assert.ok(!modules.includes('@deepseek-ai/dsh-tool-workflow'))
+  assert.equal(preset.plugins.find(row => row.id === 'tool-registry-ptc').name, 'dsh-coding-token/tool-registry')
+  const compaction = preset.plugins.find(row => row.id === 'compaction')
+  const pruner = compaction.config.find(row => row.id === 'tool-result-pruner')
+  assert.equal(pruner.config.thresholdChars, 4096)
+  assert.equal(pruner.config.headChars, 2048)
+  assert.equal(pruner.config.tailChars, 512)
+  const delegation = preset.plugins.find(row => row.id === 'delegation')
+  const control = delegation.config.find(row => row.id === 'tool-subagent-control')
+  assert.ok(!control.config || control.config.interrupt !== false, 'Coding keeps interrupt_agent enabled')
 })
 
 test('REGRESSION batching into run_code does not trigger the tool fan-out hint', () => {

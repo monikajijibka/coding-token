@@ -2,6 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
   KEY, STATE_VERSION, emptyState, applyEvent, cacheHitRate, promptTokens, totalTokens, formatSummary,
+  aggregateTeamUsage, costPerFinding, formatTeamSummary,
 } from '../stats.js'
 
 const usage = (inputTokens, outputTokens, cacheReadTokens = 0, extra = {}) => ({
@@ -175,4 +176,71 @@ test('REGRESSION toolErrors counts only outer failures; inner failures go to ptc
   s = applyEvent(s, { type: 'tool/result', data: { message: { isError: true, toolCallId: 'p1' } } })
   assert.equal(s.toolErrors, 1, 'only the outer model-visible failure counts in toolErrors')
   assert.equal(s.ptcErrors, 1, 'the inner sub-call failure counts in ptcErrors')
+})
+
+// v7.23 team-level aggregation: parent-only totals under-report a divide-and-verify review.
+const stateWith = (input, output, cacheRead = 0) => {
+  let s = emptyState()
+  s = applyEvent(s, { type: 'assistant/message', data: { usage: usage(input, output, cacheRead) } })
+  return s
+}
+
+test('v7.23 aggregateTeamUsage sums lead + hunters + verifiers and breaks down by role', () => {
+  const team = aggregateTeamUsage([
+    { role: 'lead', state: stateWith(100, 20, 300) },
+    { role: 'hunter', state: stateWith(50, 10, 100) },
+    { role: 'hunter', state: stateWith(40, 8, 80) },
+    { role: 'verifier', state: stateWith(30, 6, 60) },
+  ])
+  assert.equal(team.sessions, 4)
+  assert.equal(team.totals.inputTokens, 220)
+  assert.equal(team.totals.outputTokens, 44)
+  assert.equal(team.totals.cacheReadTokens, 540)
+  assert.equal(team.totalTokens, 220 + 44 + 540)
+  assert.equal(team.byRole.hunter.sessions, 2)
+  assert.equal(team.byRole.hunter.inputTokens, 90)
+  assert.equal(team.byRole.verifier.sessions, 1)
+  assert.equal(team.interruptedTokens, 0)
+})
+
+test('v7.23 aggregateTeamUsage counts interrupted-member tokens as waste', () => {
+  const interrupted = stateWith(200, 40, 400)
+  const team = aggregateTeamUsage([
+    { role: 'lead', state: stateWith(100, 20, 300) },
+    { role: 'hunter', state: interrupted, interrupted: true },
+  ])
+  assert.equal(team.interruptedTokens, totalTokens(interrupted))
+  assert.equal(team.interruptedTokens, 200 + 40 + 400)
+  // the interrupted member's tokens still count toward the team total (they were spent)
+  assert.equal(team.totalTokens, (100 + 20 + 300) + (200 + 40 + 400))
+})
+
+test('v7.23 aggregateTeamUsage is pure, JSON-safe and tolerant of empty/missing input', () => {
+  assert.deepEqual(aggregateTeamUsage([]), { sessions: 0, totals: { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, reasoningTokens: 0 }, totalTokens: 0, byRole: {}, interruptedTokens: 0 })
+  assert.equal(aggregateTeamUsage(null).sessions, 0)
+  const team = aggregateTeamUsage([{ role: 'lead', state: stateWith(10, 2, 30) }])
+  assert.equal(JSON.stringify(team), JSON.stringify(JSON.parse(JSON.stringify(team))))
+  // missing state defaults to zero rather than throwing
+  assert.equal(aggregateTeamUsage([{ role: 'hunter' }]).totalTokens, 0)
+})
+
+test('v7.23 costPerFinding divides team total by confirmed findings; null when none', () => {
+  const team = aggregateTeamUsage([{ role: 'lead', state: stateWith(100, 20, 300) }])
+  assert.equal(costPerFinding(team, 2), team.totalTokens / 2)
+  assert.equal(costPerFinding(team, 0), null)
+  assert.equal(costPerFinding(team, -1), null)
+  assert.equal(costPerFinding(team, 'x'), null)
+})
+
+test('v7.23 formatTeamSummary reports team total, roles, waste and cost per finding', () => {
+  const team = aggregateTeamUsage([
+    { role: 'lead', state: stateWith(100, 20, 300) },
+    { role: 'hunter', state: stateWith(50, 10, 100), interrupted: true },
+  ])
+  const text = formatTeamSummary(team, 1)
+  assert.match(text, /agent team/)
+  assert.match(text, /interrupted-member waste/)
+  assert.match(text, /hunter: 1 session/)
+  assert.match(text, /cost per confirmed finding/)
+  assert.match(formatTeamSummary(team, 0), /cost per confirmed finding: n\/a/)
 })

@@ -1,0 +1,28 @@
+{
+  "mode": "derived",
+  "note": "The Coding preset is derived at runtime from the installed official ptc declaration and inherits official rows; presets/coding-static.json is the bundled fallback. The official declarations and observed surface are snapshotted for drift checks. Re-verify when DSH upgrades.",
+  "sources": {
+    "preset": "@deepseek-ai/dsh-web-app/presets/ptc.patch.yml",
+    "base": "@deepseek-ai/dsh-base/cordis.patch.yml"
+  },
+  "verifiedUpstream": "0.3.0-rc.4",
+  "observedOn": "2026-12-18",
+  "snapshots": {
+    "ptc": {
+      "path": "test/fixtures/upstream/ptc.patch.yml",
+      "sha256": "79beac32279a727eb87dff00d0711b0ab993bd2ce079a93c503144692b28f92a"
+    },
+    "base": {
+      "path": "test/fixtures/upstream/base.cordis.patch.yml",
+      "sha256": "846fdee7e4847b661d906fdd6fc08c0d267bdade2826da06679a91c91ad7e3fb"
+    },
+    "surface": {
+      "path": "test/fixtures/upstream/surface.json",
+      "sha256": "4e7c58c4cf7d28dae9b6c7ed1c58f1869ec49cd6a650dd7c48e396ff56b2127f"
+    },
+    "staticCoding": {
+      "path": "presets/coding-static.json",
+      "sha256": "babc0e3725847fe726326736990aa1d0b0f06972274dc77222bda23f6c8d48ec"
+    }
+  }
+}

@@ -52,6 +52,32 @@ function walk(root) {
   return out
 }
 
+// v7.23 scope enumeration: list EVERY requested file (not only .c/.h) with a physical
+// line count, so files_requested / the per-file coverage manifest are built from the real
+// tree (collapsed Inc/Startup included) instead of the expanded .c subset. Excludes VCS/deps.
+export function enumerateScope(roots, { exclude = [] } = {}) {
+  const skip = new Set([...SKIP_DIRS, ...exclude])
+  const out = []
+  const visit = (p) => {
+    let st; try { st = statSync(p) } catch { return }
+    if (st.isFile()) {
+      let total = 0
+      try { total = readFileSync(p, 'utf8').split('\n').length } catch { total = 0 }
+      out.push({ file: p, total_lines: total })
+      return
+    }
+    let ents = []; try { ents = readdirSync(p, { withFileTypes: true }) } catch { return }
+    for (const ent of ents.sort((a, b) => a.name.localeCompare(b.name))) {
+      if (ent.isDirectory()) { if (!skip.has(ent.name)) visit(join(p, ent.name)) }
+      else if (ent.isFile()) visit(join(p, ent.name))
+    }
+  }
+  for (const rt of roots) visit(resolve(rt))
+  const seen = new Set(); const uniq = []
+  for (const e of out) { if (!seen.has(e.file)) { seen.add(e.file); uniq.push(e) } }
+  return uniq
+}
+
 function blankPreprocessor(src) {
   const out = []
   let cont = false
@@ -265,17 +291,37 @@ export function analyze(roots) {
 }
 
 /** Ledger skeleton: findings/guards empty; triage = 1 header line + one `group|name||` line per A/B/C entry. */
-export function buildLedgerSkeleton(res) {
+export function buildLedgerSkeleton(res, opts = {}) {
   const triage = ['A=' + res.declaredNotDefined.length + ' B=' + res.multiWriterGlobals.length + ' C=' + res.multiCallerFunctions.length]
   for (const d of res.declaredNotDefined) triage.push('A|' + d.name + '||')
   for (const g of res.multiWriterGlobals) triage.push('B|' + g.name + '||')
   for (const f of res.multiCallerFunctions) triage.push('C|' + f.name + '||')
-  return { findings: [], triage, guards: [] }
+  return {
+    review_id: opts.review_id ?? '',
+    generated_at: opts.generated_at ?? '',
+    route: '',
+    files_scanned: res.files,
+    files_requested: 0,
+    files_read: 0,
+    files_unread: [],
+    files: [],
+    state_transitions: [],
+    modules: 0,
+    hunters: [],
+    hunters_spawned: 0,
+    hunters_completed: 0,
+    hunters_interrupted: 0,
+    verifiers: [],
+    verifiers_spawned: 0,
+    findings: [],
+    triage,
+    guards: [],
+  }
 }
 
 /** Write the UTF-8 (no BOM) ledger skeleton, creating parent dirs; returns the skeleton object. */
-export function writeLedgerSkeleton(res, outPath) {
-  const skel = buildLedgerSkeleton(res)
+export function writeLedgerSkeleton(res, outPath, opts = {}) {
+  const skel = buildLedgerSkeleton(res, opts)
   const full = resolve(outPath)
   mkdirSync(dirname(full), { recursive: true })
   writeFileSync(full, JSON.stringify(skel, null, 2) + '\n', 'utf8')
@@ -338,26 +384,29 @@ export function formatReport(res, limit = 60) {
     if (modeClues.length > limit) out.push('... (+' + (modeClues.length - limit) + ' more; raise --limit)')
   }
   out.push('')
-  out.push('Next: for each guard/gate you saw, check its writer/caller list above; a guarded wrapper is not the only writer. Give EVERY A/B/C entry a disposition (finding or checked-no-issue + reason) - do not silently skip any; keep it cheap (one line from notes; deep-check only writer-like C entries whose callers include a guard/wrapper). Section D is only a clue: wrapper-cand = a caller that itself has >=2 callers; compare it with the other callers and verify each one goes through the same guard (a direct task/ISR/callback caller is a bypass candidate). Section E lists state-reset callees called by mode-switch-looking helpers: open each helper and check it clears ALL state the other modes consume (target/step timers/integrators), not only the fields it sets; sibling command handlers may clear state differently, so when filing a gate/trigger finding list only the entries you traced to the bad state - never generalize by name. An RMW race needs another context writing the SAME register (BSRR/ODR != CRL/CRH).')
+  out.push('Next: for each guard/gate you saw, check its writer/caller list above; a guarded wrapper is not the only writer. Give EVERY A/B/C entry a disposition (finding or checked-no-issue + reason) - do not silently skip any; keep it cheap (one line from notes; deep-check only writer-like C entries whose callers include a guard/wrapper). Section D is only a clue: wrapper-cand = a caller that itself has >=2 callers; compare it with the other callers and verify each one goes through the same guard (a direct task/ISR/callback caller is a bypass candidate). Section E lists state-reset callees called by mode-switch-looking helpers: open each helper and check it clears ALL state the other modes consume (target/step timers/integrators), not only the fields it sets; sibling command handlers may clear state differently, so when filing a gate/trigger finding list only the entries you traced to the bad state - never generalize by name. An RMW race needs another context writing the SAME register (BSRR/ODR != CRL/CRH). Also fill the ledger route record before deep reading: route (fast/divide/fallback), files_requested/files_read/modules counted over the FULL requested scope (headers, sources, startup/assembly and collapsed folders - never only .c), keeping files_scanned from this run; >=~12 files or >=6 modules requires divide-and-verify (2-3 hunters + an independent verifier record per numbered finding).')
   return out.join('\n')
 }
 
 function main(argv) {
-  let limit = 60, asJson = false, ledgerPath = ''
+  let limit = 60, asJson = false, ledgerPath = '', scopeMode = false
   const roots = []
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i]
     if (a === '--json') asJson = true
+    else if (a === '--scope') scopeMode = true
     else if (a === '--ledger') { ledgerPath = argv[++i] || ''; if (!ledgerPath) { console.error('--ledger needs an output path'); process.exit(2) } }
     else if (a === '--limit') { limit = Number(argv[++i]); if (!Number.isFinite(limit) || limit < 1) limit = 60 }
-    else if (a === '-h' || a === '--help') { console.log('usage: node triage.mjs <dir-or-file>... [--limit N] [--json] [--ledger <out.json>]'); process.exit(0) }
+    else if (a === '-h' || a === '--help') { console.log('usage: node triage.mjs <dir-or-file>... [--limit N] [--json] [--scope] [--ledger <out.json>]'); process.exit(0) }
     else roots.push(a)
   }
-  if (!roots.length) { console.error('usage: node triage.mjs <dir-or-file>... [--limit N] [--json] [--ledger <out.json>]'); process.exit(2) }
+  if (!roots.length) { console.error('usage: node triage.mjs <dir-or-file>... [--limit N] [--json] [--scope] [--ledger <out.json>]'); process.exit(2) }
+  if (scopeMode) { console.log(JSON.stringify(enumerateScope(roots), null, 2)); return }
   const res = analyze(roots)
   if (ledgerPath) {
-    const skel = writeLedgerSkeleton(res, ledgerPath)
-    ;(asJson ? console.error : console.log)('ledger skeleton written: ' + ledgerPath + ' (' + skel.triage.length + ' triage lines = 1 header + ' + (skel.triage.length - 1) + ' entries; fill every group|name|disposition|reason)')
+    const review_id = 'review-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 8)
+    const skel = writeLedgerSkeleton(res, ledgerPath, { review_id, generated_at: new Date().toISOString() })
+    ;(asJson ? console.error : console.log)('ledger skeleton written: ' + ledgerPath + ' (review_id=' + skel.review_id + '; ' + skel.triage.length + ' triage lines = 1 header + ' + (skel.triage.length - 1) + ' entries; fill route/files_requested/files_read/files_unread/files coverage/modules (keep files_scanned=' + skel.files_scanned + '), hunters (per-spawn objects)/hunter counts/verifiers/verifiers_spawned, then every group|name|disposition|reason)')
   }
   if (asJson) console.log(JSON.stringify(res, null, 2))
   else console.log(formatReport(res, limit))

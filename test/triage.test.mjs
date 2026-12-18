@@ -1,10 +1,10 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtempSync, writeFileSync, rmSync } from 'node:fs'
+import { mkdtempSync, writeFileSync, rmSync, mkdirSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { readFileSync as readBytes } from 'node:fs'
-import { analyze, formatReport, buildLedgerSkeleton, writeLedgerSkeleton } from '../skills/code-review/triage.mjs'
+import { analyze, formatReport, buildLedgerSkeleton, writeLedgerSkeleton, enumerateScope } from '../skills/code-review/triage.mjs'
 
 const header = [
   '#ifndef APP_H',
@@ -169,7 +169,24 @@ test('triage: --ledger skeleton has header + one empty line per A/B/C entry and 
   withFixture((dir) => {
     const res = analyze([dir])
     const skel = buildLedgerSkeleton(res)
-    assert.deepEqual(Object.keys(skel), ['findings', 'triage', 'guards'])
+    assert.deepEqual(Object.keys(skel), ['review_id', 'generated_at', 'route', 'files_scanned', 'files_requested', 'files_read', 'files_unread', 'files', 'state_transitions', 'modules', 'hunters', 'hunters_spawned', 'hunters_completed', 'hunters_interrupted', 'verifiers', 'verifiers_spawned', 'findings', 'triage', 'guards'])
+    assert.equal(skel.review_id, '')
+    assert.equal(skel.generated_at, '')
+    assert.deepEqual(skel.files, [])
+    assert.deepEqual(skel.state_transitions, [])
+    assert.equal(skel.route, '')
+    assert.equal(skel.files_scanned, res.files)
+    assert.equal(skel.files_scanned, 2)
+    assert.equal(skel.files_requested, 0)
+    assert.equal(skel.files_read, 0)
+    assert.deepEqual(skel.files_unread, [])
+    assert.equal(skel.modules, 0)
+    assert.deepEqual(skel.hunters, [])
+    assert.equal(skel.hunters_spawned, 0)
+    assert.equal(skel.hunters_completed, 0)
+    assert.equal(skel.hunters_interrupted, 0)
+    assert.deepEqual(skel.verifiers, [])
+    assert.equal(skel.verifiers_spawned, 0)
     assert.deepEqual(skel.findings, [])
     assert.deepEqual(skel.guards, [])
     assert.equal(skel.triage.length, 1 + res.declaredNotDefined.length + res.multiWriterGlobals.length + res.multiCallerFunctions.length)
@@ -202,4 +219,26 @@ test('triage: deterministic across runs and file-argument friendly', () => {
     const direct = analyze([join(dir, 'app.h'), join(dir, 'app.c')])
     assert.deepEqual(direct.declaredNotDefined.map(d => d.name), ['bar'])
   })
+})
+
+test('triage: v7.23 enumerateScope lists every requested file with physical line counts, excluding VCS dirs', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'triage-scope-'))
+  try {
+    writeFileSync(join(dir, 'app.h'), header + '\n')
+    writeFileSync(join(dir, 'app.c'), source + '\n')
+    writeFileSync(join(dir, 'startup.s'), 'Reset_Handler:\n  b .\n')
+    const sub = join(dir, 'Inc'); mkdirSync(sub)
+    writeFileSync(join(sub, 'extra.h'), '#define X 1\n')
+    const git = join(dir, '.git'); mkdirSync(git)
+    writeFileSync(join(git, 'config'), 'x\n')
+    const list = enumerateScope([dir])
+    const names = list.map(e => e.file.replace(/\\/g, '/').split('/').pop()).sort()
+    assert.deepEqual(names, ['app.c', 'app.h', 'extra.h', 'startup.s'], 'all source/header/startup files included, .git excluded')
+    const byName = Object.fromEntries(list.map(e => [e.file.replace(/\\/g, '/').split('/').pop(), e]))
+    assert.equal(byName['startup.s'].total_lines, 3, 'physical line count includes trailing newline line')
+    assert.ok(byName['app.c'].total_lines > 10)
+    // exclude option drops a named subdir
+    const excl = enumerateScope([dir], { exclude: ['Inc'] })
+    assert.ok(!excl.some(e => e.file.includes('extra.h')), 'exclude option honored')
+  } finally { rmSync(dir, { recursive: true, force: true }) }
 })

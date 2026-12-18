@@ -2,13 +2,15 @@
  * dsh-coding-token/focus — preset-scoped focus layer for the Coding preset.
  *
  * Mounted INSIDE the `coding` preset only (so sibling presets keep their own tools
- * and prompt sections untouched). Three masks plus a runtime progress reminder:
+ * and prompt sections untouched). Positive tool policy, section masks and a
+ * runtime progress reminder:
  *
- *  1. Restrict inherited host tools that are unrelated to coding. The PTC SDK
- *     prompt is generated from the visible tool definitions; before this layer
- *     the Coding SDK embedded 87 tools (~141k chars, dominated by stm32_*, cg,
- *     ui_card, timeline_*, cua, serial_* …). The preset's own tools stay visible
- *     because a restrict mask only filters inherited tools.
+ *  1. Keep only the positive Coding allow list (`tool-policy.js`) for inherited
+ *     tools, with a legacy deny fallback when a host rejects the allow mask; the
+ *     preset's own tools are not filtered by restrict. Tools registered directly
+ *     in an agent scope (dsh-cua's `cua_run_code`) are also removed from the
+ *     Coding SDK/program bindings by the filtered PTC root (`tool-registry.js`)
+ *     and denied at execution by the guard installed here.
  *  2. Shadow a few large host prompt sections with empty text in this scope:
  *     CUA guidance, the team playbook, timeline planning, deliverable-file hints,
  *     the web-surface blurb, @file-reference hints and harness source note.
@@ -20,76 +22,46 @@
 export const name = 'coding-focus'
 export const inject = ['tools', 'systemPrompt']
 
-/** Host-level tools hidden from the Coding preset (inherited names only). */
-export const DENY_TOOLS = Object.freeze([
-  "cg",
-  "codebuddy_ask",
-  "context_compact",
-  "cua_run_code",
-  "history_list",
-  "history_read",
-  "history_search",
-  "lingshu_cg",
-  "lingshu_stg",
-  "load_workspace_dependencies",
-  "plugin_audit",
-  "plugin_audit_list",
-  "plugin_market",
-  "see_now",
-  "serial_log",
-  "serial_monitor",
-  "serial_scan",
-  "serial_send",
-  "session_send_message",
-  "sessions_list",
-  "sessions_read",
-  "sessions_search",
-  "stg",
-  "stm32_assets",
-  "stm32_board_info",
-  "stm32_build",
-  "stm32_cache",
-  "stm32_code_patch",
-  "stm32_debug_eval",
-  "stm32_debug_run",
-  "stm32_debug_session",
-  "stm32_debug_stop",
-  "stm32_dfp",
-  "stm32_doctor",
-  "stm32_download",
-  "stm32_ds_fetch",
-  "stm32_ds_list",
-  "stm32_ds_lookup",
-  "stm32_env_install",
-  "stm32_firmware_install",
-  "stm32_flash",
-  "stm32_generate",
-  "stm32_ioc_apply",
-  "stm32_ioc_inspect",
-  "stm32_ioc_plan",
-  "stm32_ioc_verify",
-  "stm32_layout_fix",
-  "stm32_part_search",
-  "stm32_pdf_read",
-  "stm32_project_create",
-  "stm32_project_export",
-  "stm32_regs_read",
-  "stm32_route_plan",
-  "stm32_rtt",
-  "stm32_sch_check",
-  "stm32_sch_pins",
-  "stm32_sch_read",
-  "stm32_sch_review",
-  "stm32_sch_to_ioc",
-  "stm32_serial",
-  "stm32_watch",
-  "timeline_pull",
-  "timeline_read",
-  "timeline_reply",
-  "timeline_tasks",
-  "timeline_tree",
-  "ui_card"
-])
+import { ALLOW_TOOLS, HIDDEN_PER_AGENT_TOOLS, LEGACY_DENY_TOOLS, allowedToolsForPlatform } from './tool-policy.js'
+
+export { ALLOW_TOOLS, HIDDEN_PER_AGENT_TOOLS, LEGACY_DENY_TOOLS, allowedToolsForPlatform }
+
+/** Legacy deny list kept only as a fallback when a host rejects the positive allow list. */
+export const DENY_TOOLS = LEGACY_DENY_TOOLS
+
+/**
+ * Install the positive inherited-tool allow list. If a host rejects it because
+ * an allowed name is unknown there, retry with the known subset parsed from the
+ * host's diagnostic; if even that fails, fall back to the legacy deny list.
+ * The execution guard is the final backstop for tools registered directly in an
+ * agent scope (which tools.restrict() cannot filter).
+ */
+function installToolPolicy(ctx, warnOnce) {
+  const wanted = allowedToolsForPlatform()
+  let restricted = false
+  try {
+    ctx.effect(() => ctx.tools.restrict({ allow: [...wanted] }), 'coding-focus: allow only coding tools')
+    restricted = true
+  } catch (error) {
+    warnOnce('focus allowlist', error)
+  }
+  if (!restricted) {
+    // Older hosts (or a provider that is not registered yet) may reject the
+    // positive list. The custom PTC root still filters program bindings by the
+    // same ALLOW_TOOLS and the guard below denies execution, so the legacy
+    // deny mask remains a safe fallback for the direct model surface.
+    ctx.effect(() => ctx.tools.restrict({ deny: [...LEGACY_DENY_TOOLS] }), 'coding-focus: legacy deny fallback')
+  }
+  if (typeof ctx.tools.guard === 'function') {
+    const allowed = new Set([...wanted, 'run_code'])
+    ctx.effect(
+      () => ctx.tools.guard(exec => exec && typeof exec.name === 'string' && !allowed.has(exec.name)
+        ? `Coding preset: tool "${exec.name}" is not available in this preset.`
+        : undefined),
+      'coding-focus: tool execution guard',
+    )
+  }
+}
 
 /** Host prompt sections shadowed with empty text inside the Coding preset. */
 export const HIDE_SECTIONS = Object.freeze([
@@ -126,8 +98,29 @@ function resolveQuietSteps(config) {
  * @param ctx - preset-scoped Cordis context (has tools + systemPrompt).
  * @param config - optional { maxOutputTokens, progressEverySteps, progressReminder }.
  */
+function createWarnOnce(ctx) {
+  const seen = new Set()
+  return (label, error) => {
+    if (seen.has(label)) return
+    seen.add(label)
+    const detail = error && typeof error === 'object' && 'message' in error ? error.message : String(error)
+    const message = `coding-focus: ${label} failed; falling back to host behavior: ${detail}`
+    try {
+      const logger = ctx?.logger
+      if (logger && typeof logger.warn === 'function') logger.warn(message)
+      else if (typeof console !== 'undefined' && typeof console.warn === 'function') console.warn(message)
+    } catch {}
+  }
+}
+
+/**
+ * Apply the Coding-only mask.
+ * @param ctx - preset-scoped Cordis context (has tools + systemPrompt).
+ * @param config - optional { maxOutputTokens, progressEverySteps, progressReminder }.
+ */
 export function apply(ctx, config = {}) {
-  ctx.effect(() => ctx.tools.restrict({ deny: [...DENY_TOOLS] }), 'coding-focus: hide host-level tools unrelated to coding')
+  const warnOnce = createWarnOnce(ctx)
+  installToolPolicy(ctx, warnOnce)
   for (const section of HIDE_SECTIONS) {
     ctx.effect(
       () => ctx.systemPrompt.section({ name: section.name, order: section.order, text: '' }),
@@ -137,56 +130,81 @@ export function apply(ctx, config = {}) {
   // `computer-use:dsh-cua` is registered at per-agent scope (nearer than this
   // preset), so a same-name section here cannot shadow it. Drop it from the
   // assembled prompt for agents of this preset instead.
+  // Fail-open: await next() outside the guard so host errors propagate; only
+  // this layer's filtering is guarded and falls back to the host assembly.
   ctx.on('system-prompt/assemble', async (_assembly, _context, next) => {
     const assembled = await next()
-    return {
-      ...assembled,
-      sections: assembled.sections.filter(section => !HIDE_SECTIONS.some(hidden => hidden.name === section.name)),
+    try {
+      const sections = assembled?.sections
+      if (!Array.isArray(sections)) throw new TypeError('assembled.sections is not an array')
+      return {
+        ...assembled,
+        sections: sections.filter(section => !HIDE_SECTIONS.some(hidden => hidden.name === section?.name)),
+      }
+    } catch (error) {
+      warnOnce('system-prompt/assemble filter', error)
+      return assembled
     }
   })
   // Hard output ceiling: the prompt budget is advisory, so clamp every request
   // from this preset's agents. DSH treats maxTokens as the per-response cap
   // (reasoning included); the loop reports finish kind `max-tokens` when hit.
+  // Fail-open: a failure in this layer's cap returns the host callConfig as-is.
   const maxOutputTokens = resolveMaxOutputTokens(config)
   ctx.on('agent/request', async (_context, next) => {
     const callConfig = await next()
-    const current = callConfig?.maxTokens
-    const capped = typeof current === 'number' && current > 0
-      ? Math.min(current, maxOutputTokens)
-      : maxOutputTokens
-    return { ...callConfig, maxTokens: capped }
+    try {
+      const current = callConfig?.maxTokens
+      const capped = typeof current === 'number' && current > 0
+        ? Math.min(current, maxOutputTokens)
+        : maxOutputTokens
+      return { ...callConfig, maxTokens: capped }
+    } catch (error) {
+      warnOnce('agent/request cap', error)
+      return callConfig
+    }
   })
   // Runtime progress reminder: models often ignore the persona's periodic
   // update request and stay silent through many tool steps. Track silent tool
   // steps from durable assistant messages and surface a runtime-context
   // reminder once the streak reaches progressEverySteps; any visible text or a
-  // turn boundary clears the streak.
+  // turn boundary clears the streak. Tracking/reminder failures are isolated
+  // from the host event loop and never throw from the per-request text hook.
   if (config?.progressReminder !== false) {
     const quietSteps = resolveQuietSteps(config)
     const progress = new WeakMap()
     ctx.on('session/event', (session, event) => {
-      if (event?.type === 'turn/start' || event?.type === 'turn/end') {
-        progress.delete(session)
-        return
-      }
-      if (event?.type !== 'assistant/message') return
-      const blocks = event.data?.message?.content
-      if (!Array.isArray(blocks)) return
-      const row = progress.get(session) ?? { silent: 0, spoke: false }
-      if (blocks.some(block => block?.type === 'text' && typeof block.text === 'string' && block.text.trim().length > 0)) {
-        progress.set(session, { silent: 0, spoke: true })
-      } else if (blocks.some(block => block?.type === 'tool-call')) {
-        progress.set(session, { ...row, silent: Math.min(quietSteps, row.silent + 1) })
+      try {
+        if (event?.type === 'turn/start' || event?.type === 'turn/end') {
+          progress.delete(session)
+          return
+        }
+        if (event?.type !== 'assistant/message') return
+        const blocks = event.data?.message?.content
+        if (!Array.isArray(blocks)) return
+        const row = progress.get(session) ?? { silent: 0, spoke: false }
+        if (blocks.some(block => block?.type === 'text' && typeof block.text === 'string' && block.text.trim().length > 0)) {
+          progress.set(session, { silent: 0, spoke: true })
+        } else if (blocks.some(block => block?.type === 'tool-call')) {
+          progress.set(session, { ...row, silent: Math.min(quietSteps, row.silent + 1) })
+        }
+      } catch (error) {
+        warnOnce('progress tracking', error)
       }
     })
     ctx.systemPrompt.context({
       name: 'coding:progress-reminder',
       order: 123,
       text: (context) => {
-        const agent = context?.agent
-        const row = agent === undefined ? undefined : progress.get(agent.session)
-        if (row === undefined || row.silent < quietSteps) return ''
-        return (row.spoke ? PROGRESS_AFTER_SPEECH : PROGRESS_START).replace('{n}', String(quietSteps))
+        try {
+          const agent = context?.agent
+          const row = agent === undefined ? undefined : progress.get(agent.session)
+          if (row === undefined || row.silent < quietSteps) return ''
+          return (row.spoke ? PROGRESS_AFTER_SPEECH : PROGRESS_START).replace('{n}', String(quietSteps))
+        } catch (error) {
+          warnOnce('progress reminder context', error)
+          return ''
+        }
       },
     })
   }
