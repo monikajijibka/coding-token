@@ -13,12 +13,17 @@
 import {
   KEY, STATE_VERSION, emptyState, applyEvent, cacheHitRate, promptTokens, totalTokens, formatSummary,
 } from './stats.js'
+import { collectTeamUsage, renderTeamReport } from './team-usage.js'
 import { startCodingPresetPublisher } from './preset-runtime.js'
+import {
+  KEY as WORK_KEY, STATE_VERSION as WORK_STATE_VERSION, emptyWorkState, applyWorkEvent,
+  renderWorkState, workStateView,
+} from './work-state.js'
 
 export const name = 'coding-token'
 
-/** Session projections are required; commands are optional (a headless profile may omit them). */
-export const inject = ['sessionProjections']
+/** Session projections + systemPrompt are required; commands are optional (a headless profile may omit them). */
+export const inject = ['sessionProjections', 'systemPrompt']
 
 const NUMBER_FIELDS = [
   'calls', 'inputTokens', 'outputTokens', 'cacheReadTokens', 'cacheWriteTokens',
@@ -140,6 +145,32 @@ function stableView(state) {
   return cached
 }
 
+/** v7.32: runtime validator for the persisted codingWorkState projection (JSON-safe). */
+function assertWorkState(value) {
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) throw new TypeError('codingWorkState state must be an object')
+  for (const f of ['active', 'pruned']) if (typeof value[f] !== 'boolean') throw new TypeError(`codingWorkState.${f} must be a boolean`)
+  for (const f of ['phase', 'goal']) if (typeof value[f] !== 'string') throw new TypeError(`codingWorkState.${f} must be a string`)
+  for (const f of ['constraints', 'facts', 'hypotheses', 'counterexamples', 'todos']) if (!Array.isArray(value[f])) throw new TypeError(`codingWorkState.${f} must be an array`)
+  for (const f of ['files', 'fileGen']) if (value[f] === null || typeof value[f] !== 'object' || Array.isArray(value[f])) throw new TypeError(`codingWorkState.${f} must be an object`)
+  for (const f of ['reads', 'duplicateReads', 'step', 'lastEvidenceStep', 'updates']) { const n = value[f]; if (typeof n !== 'number' || !Number.isFinite(n) || n < 0) throw new TypeError(`codingWorkState.${f} must be a non-negative finite number`) }
+  if (value.handoff !== null && (typeof value.handoff !== 'object' || Array.isArray(value.handoff))) throw new TypeError('codingWorkState.handoff must be an object or null')
+  return value
+}
+const workStateSchema = {
+  parse(value) { return assertWorkState(value) },
+  safeParse(value) { try { return { success: true, data: assertWorkState(value) } } catch (error) { return { success: false, error } } },
+}
+const workViewSchema = {
+  parse(value) { if (value === null || typeof value !== 'object' || typeof value.active !== 'boolean') throw new TypeError('codingWorkState view must be an object with active'); return value },
+  safeParse(value) { try { return { success: true, data: workViewSchema.parse(value) } } catch (error) { return { success: false, error } } },
+}
+const workViewCache = new WeakMap()
+function stableWorkView(state) {
+  let cached = workViewCache.get(state)
+  if (cached === undefined) { cached = workStateView(state); workViewCache.set(state, cached) }
+  return cached
+}
+
 /**
  * Plugin body.
  * @param ctx - Cordis context carrying sessionProjections (and usually commands).
@@ -154,6 +185,34 @@ export async function apply(ctx) {
     wire: { viewSchema, view: stableView, summary: false },
   })
 
+  // v7.32: compaction-durable working state for long coding tasks.
+  const workHandle = await ctx.sessionProjections.register({
+    key: WORK_KEY,
+    stateSchema: workStateSchema,
+    stateVersion: WORK_STATE_VERSION,
+    init: () => emptyWorkState(),
+    apply: applyWorkEvent,
+    wire: { viewSchema: workViewSchema, view: stableWorkView, summary: false },
+  })
+  // v7.35: systemPrompt is declared in inject (ctx.get at host root returned
+  // undefined in the 556c4af9 run, so the context never reached the model).
+  // Inject the compact working state into coding sessions only (renderWorkState
+  // returns '' unless a coding skill/marker activated it).
+  const systemPrompt = ctx.systemPrompt ?? (typeof ctx.get === 'function' ? ctx.get('systemPrompt') : undefined)
+  if (systemPrompt && typeof systemPrompt.context === 'function') {
+    ctx.effect(() => systemPrompt.context({
+      name: 'coding:work-state',
+      order: 122,
+      text: (context) => {
+        try {
+          const session = context && context.agent && context.agent.session
+          if (session === undefined) return ''
+          return renderWorkState(workHandle.stateOf(session))
+        } catch { return '' }
+      },
+    }), 'coding-token: work-state context')
+  }
+
   // Optional command surface: absent in headless profiles, present in Web/CLI.
   // ctx.get() returns undefined for an unmounted optional service; a direct
   // ctx.commands access would throw unless `commands` were a required inject.
@@ -162,12 +221,20 @@ export async function apply(ctx) {
     ctx.effect(() => commands.register({
       definitionId: 'dsh-coding-token/tokens',
       name: 'tokens',
-      description: '显示本会话的 token 用量、缓存命中与工具调用统计（不消耗模型 token）',
+      description: '显示本会话的 token 用量、缓存命中与工具调用统计；`/tokens team` 额外汇总全部子代理会话（不消耗模型 token）',
       handler: (invocation) => {
         try {
           const session = invocation?.agent?.session
           if (session === undefined) {
             return { kind: 'error', text: '没有可用的会话上下文。' }
+          }
+          const raw = String(invocation?.rawInput ?? '')
+          if (/\bteam\b/i.test(raw)) {
+            const sessionId = session.id ?? session.sessionId
+            if (!sessionId) return { kind: 'error', text: '无法取得会话 id，/tokens team 需要会话上下文。' }
+            const res = collectTeamUsage({ sessionId })
+            const m = raw.match(/findings[=:\s]*(\d+)/i)
+            return { kind: 'success', text: renderTeamReport(res, m ? Number(m[1]) : undefined) }
           }
           return { kind: 'success', text: formatSummary(handle.stateOf(session)) }
         } catch (error) {
@@ -195,4 +262,4 @@ export async function apply(ctx) {
 }
 
 /** Exported for tests. */
-export const internals = { viewOf, assertState, stateSchema, viewSchema }
+export const internals = { viewOf, assertState, stateSchema, viewSchema, assertWorkState, workStateSchema, workViewSchema, stableWorkView }

@@ -1,0 +1,157 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import {
+  emptyWorkState, applyWorkEvent, parseWorkStateMarker, mergeSemantic, invalidateFile,
+  renderWorkState, workStateView, toolCallsOf, STAGNATION_THRESHOLD, phaseOutputTarget,
+} from '../work-state.js'
+
+const marker = (obj) => ({ type: 'assistant/message', data: { message: { content: [{ type: 'text', text: '```work-state\n' + JSON.stringify(obj) + '\n```' }] } } })
+const read = (file) => ({ type: 'tool/ptc-dispatch', data: { name: 'read', arguments: { file_path: file } } })
+const write = (file) => ({ type: 'tool/ptc-dispatch', data: { name: 'edit', arguments: { file_path: file } } })
+const skill = (name) => ({ type: 'tool/ptc-dispatch', data: { name: 'skill', arguments: { name } } })
+const step = () => ({ type: 'assistant/message', data: { message: { content: [{ type: 'tool-call', name: 'run_code', arguments: '{}' }] } } })
+
+test('parseWorkStateMarker extracts a fenced JSON block and rejects malformed input', () => {
+  assert.deepEqual(parseWorkStateMarker('before\n```work-state\n{"goal":"g"}\n```\nafter'), { goal: 'g' })
+  assert.equal(parseWorkStateMarker('no marker here'), null)
+  assert.equal(parseWorkStateMarker('```work-state\n{bad json}\n```'), null)
+  assert.equal(parseWorkStateMarker('```work-state\n[1,2]\n```'), null)
+  assert.equal(parseWorkStateMarker(null), null)
+})
+
+test('toolCallsOf reads native, PTC and assistant tool-call shapes', () => {
+  assert.deepEqual(toolCallsOf({ type: 'tool/ptc-dispatch', data: { name: 'read', arguments: { file_path: 'a.c' } } }), [{ name: 'read', args: { file_path: 'a.c' } }])
+  assert.deepEqual(toolCallsOf({ type: 'assistant/message', data: { message: { content: [{ type: 'tool-call', name: 'read', arguments: '{"file_path":"b.c"}' }] } } }), [{ name: 'read', args: { file_path: 'b.c' } }])
+  assert.deepEqual(toolCallsOf({ type: 'turn/start', data: {} }), [])
+})
+
+test('semantic marker activates state and sets goal/constraints/facts/todos', () => {
+  let s = emptyWorkState()
+  s = applyWorkEvent(s, marker({ goal: 'fix yaw', phase: 'implement', constraints: ['keep stop'], facts: [{ text: 'else resets ref', file: 'main.c' }], todos: [{ text: 'patch branch', done: false }] }))
+  assert.equal(s.active, true)
+  assert.equal(s.goal, 'fix yaw')
+  assert.equal(s.phase, 'implement')
+  assert.deepEqual(s.constraints, ['keep stop'])
+  assert.equal(s.facts[0].file, 'main.c')
+  assert.equal(s.todos[0].done, false)
+  assert.equal(s.updates, 1)
+})
+
+test('editing a cited file marks its facts stale and bumps generation', () => {
+  let s = emptyWorkState()
+  s = applyWorkEvent(s, marker({ facts: [{ text: 'f1', file: 'main.c' }, { text: 'f2', file: 'pid.c' }] }))
+  s = applyWorkEvent(s, write('main.c'))
+  assert.equal(s.facts.find(f => f.file === 'main.c').stale, true)
+  assert.equal(s.facts.find(f => f.file === 'pid.c').stale, false)
+  assert.equal(s.fileGen['main.c'], 1)
+  const r = renderWorkState(s)
+  assert.match(r, /STALE after edits/)
+})
+
+test('re-reading an unchanged file counts as duplicate; reading after a write is fresh', () => {
+  let s = applyWorkEvent(emptyWorkState(), skill('code-review'))
+  s = applyWorkEvent(s, read('a.c'))
+  s = applyWorkEvent(s, read('a.c'))
+  assert.equal(s.duplicateReads, 1)
+  s = applyWorkEvent(s, write('a.c'))
+  s = applyWorkEvent(s, read('a.c'))
+  assert.equal(s.duplicateReads, 1, 'read after a write is new evidence, not a duplicate')
+  assert.equal(s.files['a.c'].reads, 3)
+})
+
+test('stagnation nudge appears after threshold steps without new evidence', () => {
+  let s = applyWorkEvent(emptyWorkState(), skill('code-implement'))
+  s = applyWorkEvent(s, read('a.c'))
+  for (let i = 0; i < STAGNATION_THRESHOLD; i++) s = applyWorkEvent(s, step())
+  assert.match(renderWorkState(s), /Stagnation/)
+  s = applyWorkEvent(s, read('b.c'))
+  assert.doesNotMatch(renderWorkState(s), /Stagnation/)
+})
+
+test('turn/start resets per-turn counters but keeps semantic continuity', () => {
+  let s = applyWorkEvent(emptyWorkState(), marker({ goal: 'g', constraints: ['c'] }))
+  s = applyWorkEvent(s, read('a.c'))
+  s = applyWorkEvent(s, { type: 'turn/start', data: { turn: 2 } })
+  assert.equal(s.step, 0)
+  assert.equal(s.goal, 'g', 'goal survives across turns')
+  assert.deepEqual(s.constraints, ['c'])
+  assert.equal(s.files['a.c'].reads, 1, 'file knowledge survives across turns')
+})
+
+test('renderWorkState is empty when inactive and bounded when active', () => {
+  assert.equal(renderWorkState(emptyWorkState()), '')
+  let s = applyWorkEvent(emptyWorkState(), marker({ goal: 'x'.repeat(500), constraints: Array.from({ length: 20 }, (_, i) => 'constraint ' + i), facts: Array.from({ length: 20 }, (_, i) => ({ text: 'fact ' + i })) }))
+  const r = renderWorkState(s)
+  assert.ok(r.length <= 1500, 'render bounded to 1500 chars, got ' + r.length)
+  assert.match(r, /\[coding work-state\]/)
+})
+
+test('prune sets a no-reload notice only when active; handoff renders', () => {
+  let s = emptyWorkState()
+  s = applyWorkEvent(s, { type: 'compaction/prune', data: {} })
+  assert.equal(s.pruned, false, 'inactive session ignores prune')
+  s = applyWorkEvent(s, skill('code-review'))
+  s = applyWorkEvent(s, { type: 'compaction/prune', data: {} })
+  assert.match(renderWorkState(s), /do NOT reload/)
+  s = applyWorkEvent(s, marker({ handoff: { summary: 'review done', files: ['main.c'], invariants: ['keep stop'] } }))
+  assert.match(renderWorkState(s), /Handoff/)
+  assert.equal(workStateView(s).hasHandoff, true)
+})
+
+test('state is JSON-safe and unrelated events return the same reference', () => {
+  let s = applyWorkEvent(emptyWorkState(), marker({ goal: 'g' }))
+  const round = JSON.parse(JSON.stringify(s))
+  assert.deepEqual(round, s)
+  const same = applyWorkEvent(s, { type: 'step/end', data: {} })
+  assert.equal(same, s, 'unrelated event returns same reference')
+})
+
+test('v7.34 phaseOutputTarget gives simple phases a small target and complex reasoning a large one', () => {
+  assert.equal(phaseOutputTarget('search'), 1024)
+  assert.equal(phaseOutputTarget('implement'), 4096)
+  assert.equal(phaseOutputTarget('design'), 16384)
+  assert.ok(phaseOutputTarget('design') > phaseOutputTarget('implement'))
+  assert.ok(phaseOutputTarget('anything') <= 32768, 'targets never exceed the hard ceiling')
+  const s = applyWorkEvent(emptyWorkState(), marker({ goal: 'g', phase: 'design' }))
+  assert.match(renderWorkState(s), /Output target ~16k this phase/)
+  assert.match(renderWorkState(s), /hard ceiling 32768/)
+})
+
+test('v7.35 duplicateReads is range-aware: chunked reads of one file are not duplicates', () => {
+  const rd = (file, offset, limit) => ({ type: 'tool/ptc-dispatch', data: { name: 'read', arguments: { file_path: file, offset, limit } } })
+  let s = applyWorkEvent(emptyWorkState(), skill('code-review'))
+  s = applyWorkEvent(s, rd('main.c', 1, 500))
+  s = applyWorkEvent(s, rd('main.c', 501, 500))
+  s = applyWorkEvent(s, rd('main.c', 1001, 500))
+  assert.equal(s.duplicateReads, 0, 'non-overlapping chunks are not duplicates')
+  s = applyWorkEvent(s, rd('main.c', 501, 500))
+  assert.equal(s.duplicateReads, 1, 'overlapping range is a duplicate')
+  s = applyWorkEvent(s, write('main.c'))
+  s = applyWorkEvent(s, rd('main.c', 501, 500))
+  assert.equal(s.duplicateReads, 1, 'after a write the overlap is fresh evidence')
+})
+
+test('v7.35 phase updates to review/implement from PTC skill dispatch', () => {
+  let s = applyWorkEvent(emptyWorkState(), skill('code-review'))
+  assert.equal(s.phase, 'review')
+  s = applyWorkEvent(s, skill('code-implement'))
+  assert.equal(s.phase, 'implement')
+  s = applyWorkEvent(s, { type: 'turn/start', data: { turn: 2 } })
+  assert.equal(s.phase, 'implement', 'phase persists across turn boundary')
+})
+
+test('v7.37 work-state marker falls back to reasoning blocks when visible text has none', () => {
+  const ev = { type: 'assistant/message', data: { message: { content: [
+    { type: 'reasoning', text: 'thinking...\n```work-state\n{"goal":"g from reasoning","constraints":["c1"]}\n```\nmore' },
+  ] } } }
+  let s = applyWorkEvent(emptyWorkState(), ev)
+  assert.equal(s.active, true)
+  assert.equal(s.goal, 'g from reasoning')
+  assert.deepEqual(s.constraints, ['c1'])
+  // visible text wins over reasoning when both carry a marker
+  const both = { type: 'assistant/message', data: { message: { content: [
+    { type: 'reasoning', text: '```work-state\n{"goal":"from reasoning"}\n```' },
+    { type: 'text', text: '```work-state\n{"goal":"from visible"}\n```' },
+  ] } } }
+  assert.equal(applyWorkEvent(emptyWorkState(), both).goal, 'from visible')
+})

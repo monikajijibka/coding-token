@@ -1,0 +1,253 @@
+/**
+ * dsh-coding-token/work-state — pure fold for the `codingWorkState` projection (v7.32).
+ *
+ * A lightweight, compaction-durable working state for long coding tasks. It keeps
+ * the current goal, hard constraints, confirmed evidence, hypotheses, counterexamples
+ * and open todos, plus mechanical signals (files read, repeated reads, stagnation).
+ * Semantic fields are supplied by the model through a fenced ```work-state``` block;
+ * mechanical fields are folded from durable session events. Because this is a
+ * projection, a checkpoint + suffix replay equals a full replay, so the state
+ * survives compaction and reload. State is plain JSON (no Maps/Sets).
+ */
+
+export const KEY = 'codingWorkState'
+export const STATE_VERSION = 1
+
+/** Steps without new evidence before a stagnation nudge is rendered. */
+export const STAGNATION_THRESHOLD = 4
+const CODING_SKILLS = new Set(['code-review', 'code-implement', 'team-coding'])
+const WRITE_TOOLS = new Set(['write', 'edit', 'apply_patch'])
+
+export function emptyWorkState() {
+  return {
+    active: false,
+    phase: 'idle',
+    goal: '',
+    constraints: [],
+    facts: [],
+    hypotheses: [],
+    counterexamples: [],
+    todos: [],
+    files: {},
+    fileGen: {},
+    reads: 0,
+    duplicateReads: 0,
+    step: 0,
+    lastEvidenceStep: 0,
+    pruned: false,
+    handoff: null,
+    updates: 0,
+  }
+}
+
+function str(v) { return typeof v === 'string' ? v : '' }
+function strArr(v, cap = 12) {
+  if (!Array.isArray(v)) return []
+  return v.filter(x => typeof x === 'string' && x.trim()).map(x => x.trim()).slice(0, cap)
+}
+
+/** Extract {name, args} tool calls from a session event (native, PTC, or assistant block). */
+export function toolCallsOf(event) {
+  const out = []
+  const data = event && event.data
+  if (!data) return out
+  if ((event.type === 'tool/call' || event.type === 'tool/ptc-dispatch') && typeof data.name === 'string') {
+    out.push({ name: data.name, args: data.arguments || {} })
+  }
+  const blocks = (data.message && data.message.content) || data.content
+  if (event.type === 'assistant/message' && Array.isArray(blocks)) {
+    for (const b of blocks) {
+      if (!b || b.type !== 'tool-call' || typeof b.name !== 'string') continue
+      let args = b.arguments
+      if (typeof args === 'string') { try { args = JSON.parse(args) } catch { args = {} } }
+      out.push({ name: b.name, args: args || {} })
+    }
+  }
+  return out
+}
+
+/** Parse the first fenced ```work-state``` JSON block in assistant text; null when absent/invalid. */
+export function parseWorkStateMarker(text) {
+  if (typeof text !== 'string' || !text.includes('work-state')) return null
+  const m = text.match(/```work-state\s*\n([\s\S]*?)\n```/)
+  if (!m) return null
+  try { const v = JSON.parse(m[1]); return v && typeof v === 'object' && !Array.isArray(v) ? v : null } catch { return null }
+}
+
+function assistantText(event) {
+  const data = event && event.data
+  const blocks = (data && data.message && data.message.content) || (data && data.content)
+  if (!Array.isArray(blocks)) return ''
+  return blocks.filter(b => b && b.type === 'text' && typeof b.text === 'string').map(b => b.text).join('\n')
+}
+
+function assistantReasoning(event) {
+  const data = event && event.data
+  const blocks = (data && data.message && data.message.content) || (data && data.content)
+  if (!Array.isArray(blocks)) return ''
+  return blocks.filter(b => b && b.type === 'reasoning' && typeof b.text === 'string').map(b => b.text).join('\n')
+}
+
+function normFacts(v) {
+  if (!Array.isArray(v)) return []
+  return v.filter(f => f && typeof f === 'object' && str(f.text).trim()).slice(0, 16)
+    .map(f => ({ text: f.text.trim(), file: str(f.file), stale: false }))
+}
+function normTodos(v) {
+  if (!Array.isArray(v)) return []
+  return v.filter(t => t && typeof t === 'object' && str(t.text).trim()).slice(0, 16)
+    .map(t => ({ text: t.text.trim(), done: t.done === true }))
+}
+function normHyp(v) {
+  if (!Array.isArray(v)) return []
+  return v.filter(h => h && typeof h === 'object' && str(h.text).trim()).slice(0, 12)
+    .map(h => ({ text: h.text.trim(), status: str(h.status) }))
+}
+
+/** Merge a semantic work-state marker into state (pure). Only present fields change. */
+export function mergeSemantic(state, m) {
+  if (!m || typeof m !== 'object') return state
+  const next = { ...state, active: true, updates: state.updates + 1, lastEvidenceStep: state.step }
+  if (str(m.goal).trim()) next.goal = m.goal.trim()
+  if (str(m.phase).trim()) next.phase = m.phase.trim()
+  if (Array.isArray(m.constraints)) next.constraints = strArr(m.constraints)
+  if (Array.isArray(m.facts)) next.facts = normFacts(m.facts)
+  if (Array.isArray(m.hypotheses)) next.hypotheses = normHyp(m.hypotheses)
+  if (Array.isArray(m.counterexamples)) next.counterexamples = strArr(m.counterexamples)
+  if (Array.isArray(m.todos)) next.todos = normTodos(m.todos)
+  if (m.handoff && typeof m.handoff === 'object') next.handoff = m.handoff
+  return next
+}
+
+/** Mark facts that cite a changed file as stale (pure). */
+export function invalidateFile(state, path) {
+  if (!path) return state
+  const gen = (state.fileGen[path] ?? 0) + 1
+  const facts = state.facts.map(f => (f.file && f.file === path) ? { ...f, stale: true } : f)
+  return { ...state, fileGen: { ...state.fileGen, [path]: gen }, facts, lastEvidenceStep: state.step }
+}
+
+function readRange(offset, limit) {
+  const s = Number(offset); const l = Number(limit)
+  const start = Number.isFinite(s) && s >= 1 ? Math.floor(s) : 1
+  const count = Number.isFinite(l) && l > 0 ? Math.floor(l) : null
+  return { start, end: count === null ? null : start + count - 1 }
+}
+function rangesOverlap(a, b) {
+  const ae = a.end === null ? Infinity : a.end
+  const be = b.end === null ? Infinity : b.end
+  return a.start <= be && b.start <= ae
+}
+function recordRead(state, path, offset, limit) {
+  if (!path) return state
+  const gen = state.fileGen[path] ?? 0
+  const prev = state.files[path]
+  const prevRanges = prev && prev.gen === gen && Array.isArray(prev.ranges) ? prev.ranges : []
+  const rng = readRange(offset, limit)
+  const duplicate = prevRanges.some(r => r && rangesOverlap(r, rng))
+  const ranges = duplicate ? prevRanges : [...prevRanges, rng]
+  const files = { ...state.files, [path]: { reads: (prev ? prev.reads : 0) + 1, lastStep: state.step, gen, ranges } }
+  return {
+    ...state, files,
+    reads: state.reads + 1,
+    duplicateReads: state.duplicateReads + (duplicate ? 1 : 0),
+    lastEvidenceStep: duplicate ? state.lastEvidenceStep : state.step,
+  }
+}
+
+/** Pure transition; returns the SAME reference for events the unit does not care about. */
+export function applyWorkEvent(state, event) {
+  const type = event && event.type
+  if (!type) return state
+  if (type === 'turn/start') {
+    return { ...state, step: 0, lastEvidenceStep: 0, pruned: false }
+  }
+  if (type === 'compaction/prune') {
+    return state.active ? { ...state, pruned: true } : state
+  }
+  if (type === 'assistant/message') {
+    let next = { ...state, step: state.step + 1 }
+    const marker = parseWorkStateMarker(assistantText(event)) || parseWorkStateMarker(assistantReasoning(event))
+    if (marker) next = mergeSemantic(next, marker)
+    for (const call of toolCallsOf(event)) {
+      if (call.name === 'skill' && CODING_SKILLS.has(str(call.args.name))) {
+        next = { ...next, active: true, phase: call.args.name === 'code-review' ? 'review' : 'implement' }
+      } else if (call.name === 'read') {
+        next = recordRead(next, str(call.args.file_path), call.args.offset, call.args.limit)
+      } else if (WRITE_TOOLS.has(call.name)) {
+        const p = str(call.args.file_path) || str(call.args.path)
+        if (p) next = invalidateFile(next, p)
+      }
+    }
+    return next
+  }
+  if (type === 'tool/call' || type === 'tool/ptc-dispatch') {
+    let next = state
+    for (const call of toolCallsOf(event)) {
+      if (call.name === 'read') next = recordRead(next, str(call.args.file_path), call.args.offset, call.args.limit)
+      else if (WRITE_TOOLS.has(call.name)) { const p = str(call.args.file_path) || str(call.args.path); if (p) next = invalidateFile(next, p) }
+      else if (call.name === 'skill' && CODING_SKILLS.has(str(call.args.name))) next = { ...next, active: true, phase: call.args.name === 'code-review' ? 'review' : 'implement' }
+    }
+    return next
+  }
+  return state
+}
+
+
+/** v7.34: per-phase output *target* (guidance, not a cap). The hard ceiling stays
+ * 32768 so complex reasoning keeps room; simple phases should spend far less. */
+export function phaseOutputTarget(phase) {
+  switch (phase) {
+    case 'search': case 'read': case 'locate': return 1024
+    case 'implement': case 'edit': return 4096
+    case 'verify': case 'test': return 4096
+    case 'design': case 'analyze': case 'reason': return 16384
+    case 'review': return 8192
+    default: return 8192
+  }
+}
+
+function clip(s, n) { return s.length > n ? s.slice(0, n - 1) + '…' : s }
+
+/** Compact prompt rendering; '' when no coding work is active. Bounded to ~1500 chars. */
+export function renderWorkState(state) {
+  if (!state || !state.active) return ''
+  const L = []
+  L.push(`[coding work-state] phase=${state.phase}${state.goal ? ' · goal: ' + clip(state.goal, 160) : ''}`)
+  L.push(`Output target ~${Math.round(phaseOutputTarget(state.phase) / 1024)}k this phase (hard ceiling 32768 keeps long-thinking room; spend on new evidence, not re-derivation).`)
+  if (state.constraints.length) L.push('MUST NOT violate: ' + state.constraints.slice(0, 6).map(c => clip(c, 90)).join('; '))
+  const fresh = state.facts.filter(f => !f.stale)
+  const stale = state.facts.filter(f => f.stale)
+  if (fresh.length) L.push('Confirmed: ' + fresh.slice(0, 6).map(f => clip(f.text, 100) + (f.file ? ` (${f.file})` : '')).join('; '))
+  if (stale.length) L.push('STALE after edits (re-verify): ' + stale.slice(0, 4).map(f => clip(f.text, 80)).join('; '))
+  const open = state.todos.filter(t => !t.done)
+  if (open.length) L.push('TODO: ' + open.slice(0, 6).map(t => clip(t.text, 80)).join('; '))
+  if (state.hypotheses.length) L.push('Hypotheses: ' + state.hypotheses.slice(0, 4).map(h => clip(h.text, 80)).join('; '))
+  if (state.counterexamples.length) L.push('Counterexamples: ' + state.counterexamples.slice(0, 3).map(c => clip(c, 80)).join('; '))
+  if (state.duplicateReads > 0) L.push(`Note: ${state.duplicateReads} repeated read(s) of unchanged files; reuse prior conclusions instead of re-deriving.`)
+  const stagnant = state.step - state.lastEvidenceStep
+  if (stagnant >= STAGNATION_THRESHOLD) L.push(`Stagnation: no new evidence for ${stagnant} steps; switch verification method, test a boundary, or conclude.`)
+  if (state.pruned) L.push('A prior skill/reference result was pruned; do NOT reload it — use this work-state and your ledger.')
+  if (state.handoff && typeof state.handoff === 'object') {
+    const h = state.handoff
+    const parts = []
+    if (str(h.summary)) parts.push(clip(h.summary, 160))
+    if (Array.isArray(h.files) && h.files.length) parts.push('files: ' + h.files.slice(0, 8).join(', '))
+    if (Array.isArray(h.invariants) && h.invariants.length) parts.push('keep: ' + h.invariants.slice(0, 4).map(x => clip(String(x), 60)).join('; '))
+    if (parts.length) L.push('Handoff: ' + parts.join(' | '))
+  }
+  return clip(L.join('\n'), 1500)
+}
+
+/** Structured wire view for the session panel / tests. */
+export function workStateView(state) {
+  return {
+    active: state.active, phase: state.phase, goal: state.goal,
+    constraints: state.constraints.length, facts: state.facts.length,
+    staleFacts: state.facts.filter(f => f.stale).length,
+    openTodos: state.todos.filter(t => !t.done).length,
+    reads: state.reads, duplicateReads: state.duplicateReads,
+    stagnant: Math.max(0, state.step - state.lastEvidenceStep),
+    updates: state.updates, hasHandoff: !!state.handoff,
+  }
+}

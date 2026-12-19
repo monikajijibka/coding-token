@@ -23,7 +23,9 @@
     "./package.json": "./package.json",
     "./icon": "./icon.svg",
     "./focus": "./focus.js",
-    "./tool-registry": "./tool-registry.js"
+    "./tool-registry": "./tool-registry.js",
+    "./team-usage": "./team-usage.js",
+    "./work-state": "./work-state.js"
   },
   "files": [
     "index.js",
@@ -37,6 +39,8 @@
     "focus.js",
     "tool-policy.js",
     "tool-registry.js",
+    "team-usage.js",
+    "work-state.js",
     "host-runtime.js",
     "preset-derive.js",
     "preset-runtime.js",

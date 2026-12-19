@@ -561,3 +561,208 @@ pstack 来源（用户指明的网上资料）：<https://github.com/poteto/plug
 - 模型/推理档字段、P0/P1 证据仍为台账自报；check-ledger 无法验证 reasoning 是否与宿主实际选择一致（除非模型如实抄录），divide 参考是否只读一次也只能靠报告/日志人工核验。
 - 外部插件 dsh-agent-team-playbook v1.52.6 兼容性（只读核对，未改其文件/配置）：技术上无硬冲突——它是 profile 根插件（cordis.patch insert 一行，注册 `/atp` 命令、可选 web API/dshGo、可选 system/user prompt 注入与 refresh 提醒），不改 Coding 预设/tool allowlist/`/tokens`/slot；当前工作区配置 active=true、injectMode=system、injectContent=core、injectMaxBytes=65536、applyToSubagents=true、applyToTeam=true，AGENTS.playbook.md 29,467 字节会注入主会话及子代理 system prompt；软冲突为上下文/Token 开销、playbook 任务卡/docs/workflow 落盘与 code-review 只读/紧凑报告纪律的注意力竞争；建议若要长期与 Coding 并用，可将 injectContent 改 summary 或 applyToSubagents 关闭（需用户自行在面板调整，本轮未改）。
 - v7.26 真实效果需固定模型/推理档重跑新会话验证。
+## 2026-12-18 v7.27 验证记录
+
+### 实现核对
+- `team-usage.js`：父日志 zstd/plain 双路解析、lead usage 折叠（含 credits）、catalog childId 枚举、interrupt_agent 中断集合、projcache→log-fold→missing 三级来源、role 推断、复用 stats.js 聚合；CLI 参数与环境变量 roots 覆盖。
+- `/tokens team`：index.js handler rawInput 含 team 时同步收集并 renderTeamReport；无 team 行为不变；headless 无 commands 时不注册（既有测试覆盖）。
+- check-ledger：team_usage 逐桶算术、totalTokens/interruptedTokens 一致、divide 下 spawn 身份覆盖（subagents 或 missing）。
+- SKILL Stage 3、references/report.md 第 5 项、references/ledger.md schema 均要求团队总账行与 team_usage 字段；missing 不计零。
+
+### 验证命令与结果
+- 真实会话 `session-6ab378f3`：收集器 lead 桶与投影逐字一致（132,426/98,481/9,034,368/0/0），11 子代理全计入（7 hunter 2.8M + 4 verifier 639k），interrupted 4 个标记正确，团队 13M、浪费 1.5M；credits lead 25.66、children n/a（projcache 无 credits，如实标注 complete=false）。
+- `npm test --silent` → **tests 129, pass 129, fail 0**（新增 team-usage 3、check-ledger 2、plugin 1、review-skill 断言）。
+- `npm run check:upstream --silent` → OK exit 0、0 WARN；`git diff --check` exit 0；HEAD=origin/main=3581c57。
+
+### 未验证/限制
+- 面板投影仍只本会话；团队总账为按需采集（命令/脚本/ledger），非实时推送。
+- 投影缓存可能滞后运行中子会话；子会话 credits 不可得时 childrenTotal=null 且 complete=false，不做估算。
+- 模型是否在真实审查中执行 team-usage.js 并写 team_usage，需新会话验证。
+## 2026-12-19 v7.28 验证记录
+
+### 实现核对
+- 新 `skills/team-coding/SKILL.md`：frontmatter 合规；写代码触发判据（≥2 独立写范围、单文件小改不用、不要凑成员）、Lead brief（目标/非目标/验收/互斥写范围/禁止 commit push/预算）、2-3 implementer、自包含 prompt、交付格式（完成/改动/证据/风险未覆盖/建议）、两次失败上报、Lead 审实际 diff/跑构建测试/整合、replacement handoff、最终报告、可用 code-review 复核。Coding 预设 skill-filesystem 指向 dsh-coding-token/package.json 的 `skills` 目录，新目录自动可发现。
+- `references/divide.md` 增 v7.28 段：自包含 brief（含 non-goals/验收/证据门槛）、hunter 行段互斥、replacement cost rule（<~300 行或单函数/单问题 → Lead takeover + taken_over_by，不硬补）、replacement brief 带上一轮剩余/排除点、two-strike → UNVERIFIED/[]。SKILL 加 brief 指针；旧断言仍过。
+- team-usage：elapsedSec 由子会话日志最后事件时间 − childCreatedAt 计算（缺日志 null）；timing 汇总；report 增加一行 timing；check-ledger 校验 elapsedSec 非负或 null。
+
+### 验证命令与结果
+- `npm test --silent` → **tests 131, pass 131, fail 0**（review-skill +2 测试、team-usage elapsed 断言、check-ledger 覆盖）。
+- `npm run check:upstream --silent` → OK exit 0、**0 WARN**；`git diff --check` exit 0；HEAD=origin/main=2fb9b33（用户提交），本轮未提交未推送。
+- 真实 6ab378f3 收集器：14 子代理全 projcache、elapsedSec 全有、timing 正常输出（含 interrupted 1.8M、average1064.7s/slowest hunter-b3197.1s — 墙钟含等待/续用）。
+
+### 未验证/限制
+- team-coding 是技能文本约定；模型是否在真实改代码任务中按判据启用并发子代理、是否真自读 diff/跑测试，需新会话验证；无机械门禁强制。
+- elapsedSec 为墙钟跨度（childCreatedAt→last event），包含等待/空闲/子会话续用，不等于纯执行时间。
+- 未新增实现任务的 ledger/mechanic 校验（保持轻量）；如有需要可作为后续。
+
+## 2026-12-19 v7.29 验证记录
+
+### 实现核对
+- SKILL/divide：全量 divide 总预算（lead ≤~30 步、团队 ≤~3M）、hunter 120/150 s、≤~4 步/≤~8k、wait_agent ≤120000 ms、错误/超时按 spawn 重算检查点、到 stop_at 立即 interrupt；未到预算/截止不补 hunter。
+- fix-verify / diff review：git diff/git status 或备份/哈希比对列变更文件与 hunk；`files_requested` 与 triage 只含变更文件；默认单 Agent fast path，不派 3 hunter、不重读全部约 20 个未变文件；diff 很大或独立模块才 divide；修复轮默认审变更 hunk。
+- 只读 code-review 禁止加载 `stm32-workflow`，改用 `references/embedded.md`；team-usage 作为 check-ledger/verify-quotes 后的最后收集，最终快照写入报告与 ledger team_usage；ledger/report/divide 参考同步。
+- team-usage.js：elapsedSec 只取 assistant/message、step/end、turn/end 的时间，忽略 plugin:*；新增夹具含回合结束后迟到的 plugin 事件。
+
+### 验证命令与结果
+- `npm test --silent` → **tests 133, pass 133, fail 0**（v7.28 基线 131 + review-skill v7.29 1 + team-usage plugin 过滤 1）。
+- `npm run check:upstream --silent` → `upstream contract: OK (verifiedUpstream 0.3.0-rc.4; static modules 19/111; official tools 61; allow 26; hidden 1; expected visible (win) 25; official sections 19; hidden 7)` exit 0、**0 WARN**。
+- `git diff --check` → exit 0；仓库既有 `docs/CHANGELOG.md` 使用 CRLF，新增 `.gitattributes` 仅对该文件设置 `whitespace=cr-at-eol`（保留 56 行新增/0 删除的最小 diff，避免 CR 尾随误报）。
+- 真实会话 session-99852950 的 team-usage 复验（只核 elapsed）：hunter-a 340.4 s、hunter-b 340.5 s（过滤前 1079.1 s）、hunter-c 250 s、verifier-1 66.3 s；timing total 997.2 s、average 249.3 s、slowest hunter-b 340.5 s。
+- 未重启 DSH、未改 profile/运行副本/配置、未提交/未推送（HEAD=origin/main=2fb9b33，用户自行提交的 v7.27；v7.27–v7.29 本地改动未提交）。
+
+### 未验证/限制
+- 全量总预算、fix-verify 路由、禁加载 `stm32-workflow`、team-usage 最终收集顺序均为技能文本约定，check-ledger 无法证明模型真的照做；需固定模型在新会话复测。
+- team-usage 的 elapsedSec 是执行事件的墙钟跨度（仍含等待/空闲），不是纯推理耗时；当前会话后续续用后的总账约 10.1M，与任务依据的 8.48M 原快照区分记录。
+
+## 2026-12-19 v7.30 验证记录
+
+### 实现核对
+- code-review frontmatter description（catalog 加载前可见）明确：纯只读 review 不加载 stm32-workflow，STM32 检查用 references/embedded.md，并保留 stm32-workflow 给 build/flash；stm32-workflow 文件/触发范围未改。
+- SKILL 加载纪律增加 prune 后不重载（用已写的 compact checklist），并保留所有 on-demand reference；核心字符 25,999（≤26k）。
+- team-usage.js：`reviewBudgetGate(usage)` 默认 `FULL_REVIEW_BUDGET={leadSteps:30,teamTokens:3000000}`，>= 门槛 STOP，缺少 lead.calls/team.totalTokens 也 STOP；CLI `--gate` 输出小 JSON，STOP exit 3。
+- divide.md Stage budget gate：第一波 hunter 返回后与任何 verifier/replacement 批次前运行 gate；STOP 后不再 spawn/wait，仅已有 CONFIRMED 编号并报告未覆盖。team-coding 与 code-review Stage3 增修复回合最终 team-usage 和 changed-hunk fix-verify 要求。
+
+### 验证命令与结果
+- `npm test --silent` → **tests 136, pass 136, fail 0**（v7.30 review-skill +1、team-usage +2）。
+- `npm run check:upstream --silent` → OK exit 0、**0 WARN**。
+- 真实 session-e8bfaaea 的 `node team-usage.js --session ... --gate` → `decision: STOP`，`leadSteps: 74`，`teamTokens: 10564610`，reasons 两条，exit code 3；fixture 为 CONTINUE exit 0。
+- `git diff --check` → exit 0（CRLF 的 docs/CHANGELOG.md 由既有 .gitattributes whitespace=cr-at-eol 规则处理）。
+- 未改 stm32-workflow、profile、运行副本、DSH 配置，未重启 DSH；未改固件工程、既有会话或台账；未提交/推送。
+
+### 未验证/限制
+- 新 catalog description 能否阻止模型在加载 code-review 前/同时选择 stm32-workflow、模型是否会在阶段门真正调用 `--gate` 并遵守 STOP，需新会话实测。
+- gate 尚无宿主侧自动强制；只有 CLI 返回值与技能文字约定。修复后 diff 复核与最终快照也需真实的新会话验证。
+
+## 2026-12-19 v7.31 验证记录
+
+### 实现核对
+- `focus.js` 新增 `installReviewBudgetGuard(ctx, deps, warnOnce)`：独立 `session/event` listener 按 session WeakMap 跟踪 reviewActive/steps/pruneNotice；turn/start 重置，assistant/message +1 步并清除一次性 prune 提示；检测到 code-review skill（tool/ptc-dispatch 或直接 tool-call）时 capture team-usage baseline。
+- 新 `ctx.tools.guard` 在 reviewActive 且 30 步或 review 以来团队 token >=3,000,000 时，对 subagent/subagent_fork/wait_agent 返回 STOP 字符串；interrupt_agent 与其他工具不受影响。token 采集失败用步数兜底，guard 自身异常 fail-open 且 warnOnce。
+- `coding:review-prune-notice` context（order 124）在 prune 后的下一次请求返回“Do NOT reload … compact checklist/ledger”；assistant/message 后清空。
+- `test/focus.test.mjs`：原 guard 数 1→2、listener 数 1→2，progressReminder 关闭后仍保留 1 个 budget listener；新增 3 个 v7.31 场景测试。
+
+### 验证命令与结果
+- `npm test --silent` → **tests 139, pass 139, fail 0**（v7.30 136 + focus v7.31 3）。
+- `npm run check:upstream --silent` → OK exit 0、**0 WARN**。
+- `git diff --check` → exit 0。
+- 历史回放（用 focus.apply + 实际 session event 流，未调用模型）：允许 7 个 step≤24 调用（hunter×3、wait×4）；拒绝 4 个 step45–47 调用（seq503/505 verifier ×2、seq513/523 wait ×2），interrupt_agent 未被拦。
+
+### 未验证/限制
+- 尚未在真实活跃 Coding 会话里验证 guard（当前 DSH 仍运行加载前版本，需重启/新会话）；历史回放仅为事件序列推演。
+- team usage 增量依赖 session.id → team-usage 的本地日志读取；读不到时只按步数硬拦，3M token 条件不能生效。guard 是同步文件读取，尚未测极端大日志下的延迟。
+
+## 2026-12-19 v7.32–v7.34 验证记录
+
+### 实现核对
+- work-state.js：纯 fold（applyWorkEvent）、parseWorkStateMarker、mergeSemantic、invalidateFile、recordRead、renderWorkState（≤1500 字符）、workStateView、phaseOutputTarget；JSON-safe，无关事件返回同引用。
+- index.js：注册 codingWorkState 投影（stateVersion 1，assertWorkState 校验）+ 宿主级 coding:work-state context（ctx.get('systemPrompt') 可选，headless 跳过）；renderWorkState 非 active 返回 ''。
+- check-ledger.mjs：ROUTES 增 single；single 分支允许任意规模、禁 hunters/verifiers、spawn 计数=0，通用 triage/coverage/findings/guards 门禁仍适用。
+- team-usage.js：collectTeamUsageCached（TTL Map 缓存，>64 逐出最旧）+ clearTeamUsageCache；focus.js 默认采集改用缓存（deps seam 仍可覆盖）。
+- skills/code-implement/SKILL.md：7 阶段工作流 + 单 Agent 默认 + team-coding 判据 + 修后重收用量；frontmatter 合规。
+- references/work-state.md、references/handoff.md：工作状态与交接指引。
+
+### 验证命令与结果
+- `npm test --silent` → **tests 161, pass 161, fail 0**。
+- `npm run check:upstream --silent` → OK exit 0、**0 WARN**。
+- `git diff --check` → exit 0。
+- 压缩回放一致性：codingWorkState checkpoint+suffix replay === full replay（plugin.test）；eval L1 跨 turn/压缩保留 goal/constraints。
+- single 路由：20 文件单 Agent + 完整门禁 checkLedger ok=true（eval C1 + check-ledger.test）。
+
+### 未验证/限制
+- 全部为离线确定性测试；未做真实模型新会话重跑。20 文件/25 步/2M、修改/15 步/1M 是实测目标而非已达成结果。
+- work-state 语义字段需模型主动发标记块；未验证模型在真实长任务中的遵守率。
+- 缓存 TTL 内总数略滞后；超大日志同步读取延迟未实测。
+
+## 2026-12-19 v7.35 验证记录
+
+### 实现核对
+- index.js: inject 加 systemPrompt；apply 用 ctx.systemPrompt ?? ctx.get('systemPrompt') 注册 coding:work-state context。plugin 测试断言 inject 与 active 后 context 渲染 `[coding work-state] phase=review`。
+- work-state.js: PTC skill dispatch 同步 phase；recordRead 以 (offset,limit) 计算 start/end、按范围重叠判 duplicateReads，写入后旧 range 失效；work-state.test 覆盖分块读/重叠读。
+- focus.js: 累加本轮 lead tokens；SINGLE_REVIEW_BUDGET 25/2M；context `coding:single-review-budget`；guard 到阈值拒绝 read/grep/glob/read_image，write/pwsh/interrupt 放行。
+- SKILL: 内联 ```work-state``` JSON 示例、team token mandatory for divide and single、single 修后重收；code-implement 加 fix-verify 路径与 Snapshot BEFORE editing 规则。
+
+### 验证命令与结果
+- `npm test --silent` → **tests 168, pass 168, fail 0**。
+- `npm run check:upstream --silent` → OK exit 0、**0 WARN**。
+- `git diff --check` → exit 0。
+
+### 未验证/限制
+- 新会话真实模型实测尚未做：systemPrompt 注入是否生效、single 预算门实际收敛、模型是否照内联语法发 work-state marker，需下一轮确认。
+
+## 2026-12-19 v7.36 验证记录
+
+### 实现核对
+- focus.js state 增加 edited/teamUsageCollected/teamUsagePending/fixVerifyPending/wrapAtStep；session/event 用 toolCallsOf 识别 pwsh 的 team-usage 命令、write/edit/apply_patch 与 skill code-review；turn/end 置 pending。
+- 新 context：`coding:team-usage-required`(order126) 与 `coding:fix-verify-required`(order127)，调用/加载对应动作后为空。
+- SINGLE_REVIEW_BUDGET 增 wrapUpSteps=3；guard 在 25 步/2M 后：exploration 拒、write/pwsh 限 3 步；超过 25+3 步后除 interrupt_agent 外全拒；context 显示 used/remaining/exhausted。
+
+### 验证命令与结果
+- `npm test --silent` → **tests 170, pass 170, fail 0**。
+- `npm run check:upstream --silent` → OK exit 0、**0 WARN**。
+- `git diff --check` → exit 0。
+- focus.test：25 步 exploration 拒、+3 步 write 可、第29步除 interrupt 全拒；缺 team-usage → pending context → 执行后清；edit turn → fix-verify context → 加载 code-review 后清。
+
+### 未验证
+- 均为离线单测；需真实新会话证实 context 会改变模型行为（上轮 team-usage 0 次正是文字不够）。
+
+## 2026-12-19 v7.37 验证记录
+
+### 实现核对
+- work-state.js `assistantReasoning()`；applyWorkEvent 先 parse visible text 再 fallback reasoning（text 优先）。
+- focus.js 新增 visibleTextOf / isScratchReviewPath / isSourceEditCall；gate 标志 + gatesPending；三个新 context（review-gates-required order128、team-tokens-line-required order129）；fixVerifyPending 在 source edit 事件立即置位；team-usage 命令置 teamTokensReportPending。
+
+### 验证命令与结果
+- `npm test --silent` → **tests 174, pass 174, fail 0**。
+- `npm run check:upstream --silent` → OK exit 0、**0 WARN**。
+- `git diff --check` → exit 0。
+- focus.test：缺三 gate→列出→逐个运行→清；scratch write 不触发 fix-verify，source edit 立即触发、加载 code-review 清；team-usage→提示 team tokens→报告文本后清。
+- work-state.test：reasoning marker 被解析；visible text marker 优先。
+
+### 未验证
+- 真实新会话仍未跑；v7.37 四项都是离线可测的状态机/解析变化，需要下一轮确认模型是否真的补齐 gates 与报告 team-tokens 行。
+
+## 2026-12-19 v7.38 验证记录
+
+### 实现核对
+- focus.js：scriptTextOf/isScriptTool/resultTextOf/codingSkillOf/isDiffReviewCall/missingObligations；state 增 implementActive、fixVerifyEvidence、gateLedgerCmd/gateLedgerPassed、gateQuotesCmd/gateQuotesPassed、eventSeq；guard 按回合类型选 SINGLE_REVIEW_BUDGET/IMPLEMENT_BUDGET，义务未完成时同时拒 spawn/wait；新 context coding:implement-budget(130)；review-gates-required 文案要求通过输出。
+- team-usage.js：新增 IMPLEMENT_BUDGET（15 步 / 1.5M / wrapUpSteps 3）。
+
+### 验证命令与结果
+- `npm test --silent` → **tests 177, pass 177, fail 0**。
+- `npm run check:upstream --silent` → OK exit 0、**0 WARN**。
+- `git diff --check` → exit 0。
+- focus.test（29）：run_code 内脚本被识别；implement 14 步放行、15 步拦探索、+3 步后全拒（interrupt 除外）；编辑后立即提示 fix-verify，加载 skill 不清除、git diff 才清除、再编辑重新置位；门禁需 `ledger: OK` / `summary: N pass, 0 fail` 才清除，FAIL 或有 fail 不清除；收尾期义务未完成时拒绝 spawn/wait 并在耗尽消息中列出。
+
+### 未验证/限制
+- 无真实新会话验证；tool guard 不能阻止回合结束，只能限制收尾窗口并要求披露。
+- 结果判定依赖 tool/result 文本与 eventSeq 顺序，存在读取脚本源码造成误判的残余风险。
+
+## 2026-12-19 v7.39 验证记录
+
+### 实现核对
+- focus.js：删除 isCodeReviewSkillEvent（0 引用）；新增 INVOCATION_HEAD/invokesScript；isDiffReviewCall 限定 isScriptTool 且 git diff 边界不含引号；四个脚本检测改用 invokesScript；ledger 通过正则收紧为 `ledger: OK (findings <数字>`。
+
+### 验证命令与结果
+- 回归测试先失败后通过：修复前 `tests 32 / pass 29 / fail 3`（v7.39 三条），修复后 `tests 32 / pass 32`。
+- `npm test --silent` → **tests 180, pass 180, fail 0**。
+- `npm run check:upstream --silent` → OK exit 0、**0 WARN**。
+- `git diff --check` → exit 0。
+- 覆盖：apply_patch 正文含 git diff/check-ledger.mjs 不清除 fix-verify；读到含 `ledger: OK (findings ${...})` 的源码不算通过；Select-String/Get-Content 提及脚本不算执行，node/npx 调用才算。
+
+### 未验证/限制
+- 无真实新会话验证；`pnpm exec` 等调用形状未覆盖。
+
+## 2026-12-19 v7.40 验证记录
+
+### 实现核对
+- tool-policy.js：ALLOW_TOOLS 含 sessions_list/read/search（29 项，无重复）；LEGACY_DENY_TOOLS 不含三者（66 项），仍含 session_send_message。
+- focus.test：deny 断言列表移除 sessions_read；长度断言 29；新增三者在白名单/不在拒绝列表、session_send_message 仍拒。
+- surface.json / compatibility.json 未改。
+
+### 验证命令与结果
+- `node --test test/focus.test.mjs` → 32/32。
+- `npm run check:upstream --silent` → `upstream contract: OK (verifiedUpstream 0.3.0-rc.4; ... allow 29; hidden 1; expected visible (win) 25; ...)`，0 WARN。
+- `npm test --silent` 全量通过；`git diff --check` → exit 0。
+
+### 未验证/限制
+- 未在真实 Coding 会话中确认三工具可见；契约不覆盖这三个工具的可见性。

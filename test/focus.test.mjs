@@ -31,7 +31,7 @@ test('positive allow list keeps only coding tools; legacy deny list remains fall
   // The legacy list is retained for hosts that reject the positive allow list.
   assert.equal(DENY_TOOLS, LEGACY_DENY_TOOLS)
   assert.ok(LEGACY_DENY_TOOLS.length >= 60)
-  for (const hostTool of ['stm32_ioc_plan', 'stm32_wave', 'stm32_wave_action', 'cg', 'lingshu_cg', 'ui_card', 'timeline_tasks', 'cua_run_code', 'see_now', 'serial_scan', 'sessions_read', 'context_compact', 'load_workspace_dependencies', 'plugin_audit', 'codebuddy_ask', 'plugin_market', 'session_send_message']) {
+  for (const hostTool of ['stm32_ioc_plan', 'stm32_wave', 'stm32_wave_action', 'cg', 'lingshu_cg', 'ui_card', 'timeline_tasks', 'cua_run_code', 'see_now', 'serial_scan', 'context_compact', 'load_workspace_dependencies', 'plugin_audit', 'codebuddy_ask', 'plugin_market', 'session_send_message']) {
     assert.ok(LEGACY_DENY_TOOLS.includes(hostTool), 'legacy fallback should deny ' + hostTool)
   }
   for (const own of ['read', 'write', 'edit', 'apply_patch', 'glob', 'grep', 'pwsh', 'bash', 'job_list', 'list_agents', 'skill', 'subagent', 'subagent_fork', 'ask_user_question', 'web_search', 'web_fetch', 'present', 'read_image', 'send_message', 'wait_agent', 'enter_worktree', 'exit_worktree', 'list_subagent_models', 'interrupt_agent']) {
@@ -41,8 +41,14 @@ test('positive allow list keeps only coding tools; legacy deny list remains fall
   for (const hidden of ['cua_run_code', 'stm32_wave', 'stm32_wave_action', 'plugin_market', 'session_send_message', 'timeline_tasks', 'ui_card', 'todo_write', 'read_mcp_resource', 'team_task_list']) {
     assert.ok(!ALLOW_TOOLS.includes(hidden), 'must not allow ' + hidden)
   }
+  // v7.40: host session-reading tools are allowed (read-only); writing to another session stays denied.
+  for (const hostSessionTool of ['sessions_list', 'sessions_read', 'sessions_search']) {
+    assert.ok(ALLOW_TOOLS.includes(hostSessionTool), 'host session tool must be allowed: ' + hostSessionTool)
+    assert.ok(!LEGACY_DENY_TOOLS.includes(hostSessionTool), 'host session tool must leave the legacy deny list: ' + hostSessionTool)
+  }
+  assert.ok(LEGACY_DENY_TOOLS.includes('session_send_message'), 'session_send_message stays denied')
   assert.deepEqual([...HIDDEN_PER_AGENT_TOOLS], ['cua_run_code'])
-  assert.equal(ALLOW_TOOLS.length, 26)
+  assert.equal(ALLOW_TOOLS.length, 29)
   assert.equal(new Set(ALLOW_TOOLS).size, ALLOW_TOOLS.length)
   const win = allowedToolsForPlatform('win32')
   assert.ok(win.includes('pwsh') && !win.includes('bash'))
@@ -56,7 +62,7 @@ test('apply restricts tools to the positive allow list, adds the execution guard
   assert.equal(calls.restrict.length, 1)
   assert.deepEqual(calls.restrict[0].allow, allowedToolsForPlatform())
   assert.equal(calls.restrict[0].deny, undefined)
-  assert.equal(calls.guard.length, 1)
+  assert.equal(calls.guard.length, 2)
   assert.equal(calls.guard[0]({ name: 'run_code' }), undefined)
   assert.equal(calls.guard[0]({ name: 'read' }), undefined)
   assert.match(calls.guard[0]({ name: 'cua_run_code' }), /not available in this preset/)
@@ -84,7 +90,7 @@ test('allowlist rejection falls back to the legacy deny mask while the execution
   assert.equal(calls.restrict[0].allow, undefined)
   assert.deepEqual(calls.restrict[0].deny, [...LEGACY_DENY_TOOLS])
   assert.ok(calls.warnings.some(w => w.includes('focus allowlist failed')))
-  assert.equal(calls.guard.length, 1)
+  assert.equal(calls.guard.length, 2)
   assert.match(calls.guard[0]({ name: 'cua_run_code' }), /not available in this preset/)
 })
 
@@ -266,7 +272,7 @@ function progressHarness(config) {
 test('progress reminder: context exists by default, stays empty before the quiet threshold, then fires', () => {
   const h = progressHarness()
   assert.ok(h.context, 'coding:progress-reminder context registered')
-  assert.equal(h.listeners.length, 1)
+  assert.equal(h.listeners.length, 2)
   assert.equal(h.context.order, 123)
   assert.equal(h.text(), '')
   for (let i = 0; i < DEFAULT_PROGRESS_QUIET_STEPS - 1; i++) h.toolStep()
@@ -306,7 +312,7 @@ test('progress reminder thresholds are configurable and can be disabled', () => 
   h.toolStep(); assert.match(h.text(), /started this turn with 2 tool steps/)
   h = progressHarness({ progressReminder: false })
   assert.equal(h.context, undefined)
-  assert.equal(h.listeners.length, 0)
+  assert.equal(h.listeners.length, 1)
   h = progressHarness({ progressEverySteps: 0 })
   for (let i = 0; i < DEFAULT_PROGRESS_QUIET_STEPS; i++) h.toolStep()
   assert.match(h.text(), /started this turn with 5 tool steps/)
@@ -340,4 +346,264 @@ test('persona numbers stay in sync with focus.js defaults AND static preset conf
   assert.equal(focusRow.config.maxOutputTokens, DEFAULT_MAX_OUTPUT_TOKENS, 'static preset config cap must match DEFAULT_MAX_OUTPUT_TOKENS')
   assert.equal(personaSteps, DEFAULT_PROGRESS_QUIET_STEPS, 'persona steps must match DEFAULT_PROGRESS_QUIET_STEPS')
   assert.equal(focusRow.config.progressEverySteps, DEFAULT_PROGRESS_QUIET_STEPS, 'static preset config steps must match DEFAULT_PROGRESS_QUIET_STEPS')
+})
+
+function budgetHarness(collector) {
+  const { ctx, calls } = fakeCtx()
+  apply(ctx, { progressReminder: false }, { collectTeamUsage: collector })
+  const session = { id: 'budget-session' }
+  const listeners = (calls.on ?? []).filter(e => e.event === 'session/event').map(e => e.listener)
+  const emit = (type, data = {}) => { for (const l of listeners) l(session, { type, data }) }
+  const assistant = () => emit('assistant/message', { message: { content: [{ type: 'tool-call', name: 'run_code' }] } })
+  const loadReview = () => emit('tool/ptc-dispatch', { name: 'skill', arguments: { name: 'code-review' } })
+  const guard = (name) => calls.guard[1]({ name, agent: { session } })
+  const context = (calls.contexts ?? []).find(c => c.name === 'coding:review-prune-notice')
+  const text = () => context ? context.text({ agent: { session } }) : ''
+  return { calls, session, listeners, emit, assistant, loadReview, guard, context, text }
+}
+
+test('v7.36 budget guard: 25-step gate starts wrap-up; +3 extra steps then everything except interrupt is blocked', () => {
+  const usage = { team: { totalTokens: 1000 } }
+  const h = budgetHarness(() => usage)
+  h.emit('turn/start', { turn: 1 })
+  for (let i = 0; i < 30; i++) h.assistant()
+  assert.equal(h.guard('subagent'), undefined, 'not a review turn: no step stop')
+  h.emit('turn/start', { turn: 1 })
+  h.loadReview()
+  for (let i = 0; i < 25; i++) h.assistant()
+  assert.match(h.guard('read'), /single-review budget STOP/, 'exploration blocked at 25')
+  for (let i = 0; i < 3; i++) h.assistant()
+  assert.equal(h.guard('write'), undefined, 'the 3 wrap-up steps stay usable')
+  h.assistant()
+  for (const name of ['subagent', 'subagent_fork', 'wait_agent', 'read', 'write', 'pwsh']) assert.match(h.guard(name), /wrap-up allowance exhausted/, name + ' blocked after allowance')
+  assert.equal(h.guard('interrupt_agent'), undefined, 'interrupt_agent stays callable')
+})
+
+test('v7.31 budget guard: 3M team-token spend blocks while token accounting is unavailable still blocks by steps', () => {
+  const usage = { team: { totalTokens: 1000 } }
+  const h = budgetHarness(() => usage)
+  h.emit('turn/start', { turn: 2 })
+  h.loadReview()
+  h.assistant()
+  usage.team.totalTokens = 1000 + 2999999
+  assert.equal(h.guard('subagent'), undefined, 'just under 3M review spend is allowed')
+  usage.team.totalTokens = 1000 + 3000000
+  assert.match(h.guard('subagent'), /review budget STOP.*team tokens 3000000 >= 3000000/)
+  const noUsage = budgetHarness(() => ({}))
+  noUsage.emit('turn/start', { turn: 1 })
+  noUsage.loadReview()
+  for (let i = 0; i < 30; i++) noUsage.assistant()
+  assert.match(noUsage.guard('subagent'), /single-review budget STOP.*lead steps 30 >= 25/)
+})
+
+test('v7.31 prune notice: one context injection after prune, cleared by the next assistant message', () => {
+  const usage = { team: { totalTokens: 1000 } }
+  const h = budgetHarness(() => usage)
+  h.emit('turn/start', { turn: 1 })
+  h.emit('compaction/prune', { shadowedTokenCount: 12487 })
+  assert.equal(h.text(), '', 'no notice before a review is loaded')
+  h.loadReview()
+  assert.equal(h.text(), '')
+  h.emit('compaction/prune', { shadowedTokenCount: 12487 })
+  assert.match(h.text(), /Do NOT reload the code-review skill or its references/)
+  assert.match(h.text(), /compact checklist\/ledger you already wrote/)
+  h.assistant()
+  assert.equal(h.text(), '', 'the notice is consumed by the next request')
+})
+
+test('v7.35 single-review budget: 25 steps/2M blocks read/grep/glob, shows context, keeps write/pwsh/interrupt', () => {
+  const usage = { team: { totalTokens: 1000 } }
+  const h = budgetHarness(() => usage)
+  h.emit('turn/start', { turn: 1 })
+  h.loadReview()
+  const singleCtx = (h.calls.contexts ?? []).find(c => c.name === 'coding:single-review-budget')
+  assert.ok(singleCtx, 'single-review budget context registered')
+  for (let i = 0; i < 24; i++) h.assistant()
+  assert.equal(h.guard('read'), undefined, '24 steps is still allowed')
+  assert.equal(singleCtx.text({ agent: { session: h.session } }), '')
+  h.assistant()
+  assert.match(h.guard('read'), /single-review budget STOP.*lead steps 25 >= 25/)
+  assert.match(h.guard('grep'), /single-review budget STOP/)
+  assert.match(h.guard('glob'), /single-review budget STOP/)
+  assert.equal(h.guard('write'), undefined, 'writing the report stays allowed')
+  assert.equal(h.guard('pwsh'), undefined, 'final ledger/quote gates stay allowed')
+  assert.equal(h.guard('interrupt_agent'), undefined, 'interrupt stays allowed')
+  assert.match(singleCtx.text({ agent: { session: h.session } }), /Single-review budget reached.*lead steps 25 >= 25/)
+})
+
+test('v7.35 single-review budget: 2M lead tokens also triggers the wrap-up context and blocks exploration', () => {
+  const h = budgetHarness(() => ({ team: { totalTokens: 0 } }))
+  h.emit('turn/start', { turn: 1 })
+  h.loadReview()
+  h.emit('assistant/message', { message: { content: [{ type: 'tool-call', name: 'run_code' }], usage: { inputTokens: 0, outputTokens: 0, cacheReadTokens: 2000000, cacheWriteTokens: 0 } } })
+  assert.match(h.guard('read'), /single-review budget STOP.*team tokens 2000000 >= 2000000/)
+  const c = (h.calls.contexts ?? []).find(x => x.name === 'coding:single-review-budget')
+  assert.match(c.text({ agent: { session: h.session } }), /2M|2000000/)
+})
+
+test('v7.36 closeout: missing team-usage after a review turn pends a context until team-usage runs', () => {
+  const h = budgetHarness(() => ({ team: { totalTokens: 0 } }))
+  const c = (h.calls.contexts ?? []).find(x => x.name === 'coding:team-usage-required')
+  assert.ok(c, 'team-usage-required context registered')
+  h.emit('turn/start', { turn: 1 }); h.loadReview(); h.assistant()
+  assert.equal(c.text({ agent: { session: h.session } }), '')
+  h.emit('turn/end', { turn: 1 })
+  assert.match(c.text({ agent: { session: h.session } }), /team-usage.*before any new exploration/)
+  h.emit('turn/start', { turn: 2 })
+  assert.match(c.text({ agent: { session: h.session } }), /team-usage/, 'pending survives the turn boundary')
+  h.emit('tool/ptc-dispatch', { name: 'pwsh', arguments: { command: 'node coding-token/team-usage.js --workspace . --recent 360' } })
+  assert.equal(c.text({ agent: { session: h.session } }), '', 'the team-usage call clears the obligation')
+})
+
+test('v7.38 closeout: an edit turn pends a fix-verify context until a diff review actually runs', () => {
+  const h = budgetHarness(() => ({ team: { totalTokens: 0 } }))
+  const c = (h.calls.contexts ?? []).find(x => x.name === 'coding:fix-verify-required')
+  assert.ok(c, 'fix-verify-required context registered')
+  h.emit('turn/start', { turn: 1 })
+  assert.equal(c.text({ agent: { session: h.session } }), '')
+  h.emit('tool/ptc-dispatch', { name: 'edit', arguments: { file_path: 'build/Core/Src/main.c' } })
+  h.emit('turn/end', { turn: 1 })
+  assert.match(c.text({ agent: { session: h.session } }), /fix-verify.*changed hunks/)
+  h.emit('tool/ptc-dispatch', { name: 'skill', arguments: { name: 'code-review' } })
+  assert.match(c.text({ agent: { session: h.session } }), /fix-verify/, 'loading code-review alone does not clear the obligation')
+  h.emit('tool/ptc-dispatch', { name: 'pwsh', arguments: { command: 'git diff --stat' } })
+  assert.equal(c.text({ agent: { session: h.session } }), '', 'a real diff review clears it')
+})
+
+test('v7.38 mechanical gates need passing output, not just invocation', () => {
+  const h = budgetHarness(() => ({ team: { totalTokens: 0 } }))
+  const c = (h.calls.contexts ?? []).find(x => x.name === 'coding:review-gates-required')
+  const t = () => c.text({ agent: { session: h.session } })
+  h.emit('turn/start', { turn: 1 }); h.loadReview(); h.assistant()
+  assert.equal(t(), '')
+  h.emit('turn/end', { turn: 1 })
+  assert.match(t(), /triage\.mjs, check-ledger\.mjs \(must print ledger: OK\), verify-quotes\.mjs \(must print 0 fail\)/)
+  h.emit('turn/start', { turn: 2 })
+  h.emit('tool/ptc-dispatch', { name: 'pwsh', arguments: { command: 'node coding-token/skills/code-review/triage.mjs build/Core' } })
+  assert.ok(!/triage\.mjs/.test(t()), 'triage needs no result')
+  h.emit('tool/ptc-dispatch', { name: 'pwsh', arguments: { command: 'node coding-token/skills/code-review/check-ledger.mjs .review-scratch/ledger.json' } })
+  assert.match(t(), /check-ledger\.mjs/, 'invocation alone does not satisfy the gate')
+  h.emit('tool/result', { message: { content: [{ type: 'text', text: 'ledger: FAIL (2 errors)' }] } })
+  assert.match(t(), /check-ledger\.mjs/, 'a failing result does not satisfy the gate')
+  h.emit('tool/result', { message: { content: [{ type: 'text', text: 'ledger: OK (findings 1, triage 85, guards 8)' }] } })
+  assert.ok(!/check-ledger\.mjs/.test(t()))
+  h.emit('tool/ptc-dispatch', { name: 'pwsh', arguments: { command: 'node coding-token/skills/code-review/verify-quotes.mjs .review-scratch/ledger.json' } })
+  h.emit('tool/result', { message: { content: [{ type: 'text', text: 'summary: 2 pass, 1 fail, 3 total' }] } })
+  assert.match(t(), /verify-quotes\.mjs/, 'a result with failures does not satisfy the gate')
+  h.emit('tool/result', { message: { content: [{ type: 'text', text: 'summary: 2 pass, 0 fail, 2 total' }] } })
+  assert.equal(t(), '')
+})
+
+test('v7.38 fix-verify reminder appears right after an edit; scratch writes and skill loads do not clear it', () => {
+  const h = budgetHarness(() => ({ team: { totalTokens: 0 } }))
+  const c = (h.calls.contexts ?? []).find(x => x.name === 'coding:fix-verify-required')
+  h.emit('turn/start', { turn: 1 }); h.loadReview()
+  h.emit('tool/ptc-dispatch', { name: 'write', arguments: { file_path: '.review-scratch/ledger.json' } })
+  assert.equal(c.text({ agent: { session: h.session } }), '', 'scratch ledger write is not a source edit')
+  h.emit('tool/ptc-dispatch', { name: 'edit', arguments: { file_path: 'motor_control/Core/Src/main.c' } })
+  assert.match(c.text({ agent: { session: h.session } }), /fix-verify/, 'prompt appears immediately after edit, before turn/end')
+  h.emit('tool/ptc-dispatch', { name: 'skill', arguments: { name: 'code-review' } })
+  assert.match(c.text({ agent: { session: h.session } }), /fix-verify/, 'loading the skill is not evidence')
+  h.emit('tool/ptc-dispatch', { name: 'pwsh', arguments: { command: 'git diff --no-index a b' } })
+  assert.equal(c.text({ agent: { session: h.session } }), '')
+  h.emit('tool/ptc-dispatch', { name: 'edit', arguments: { file_path: 'motor_control/Core/Src/main.c' } })
+  assert.match(c.text({ agent: { session: h.session } }), /fix-verify/, 'a new edit re-arms the obligation')
+})
+
+test('v7.37 team-tokens line: a team-usage call pends a report reminder cleared when the report text includes team tokens', () => {
+  const h = budgetHarness(() => ({ team: { totalTokens: 0 } }))
+  const c = (h.calls.contexts ?? []).find(x => x.name === 'coding:team-tokens-line-required')
+  assert.ok(c, 'team-tokens-line-required context registered')
+  h.emit('turn/start', { turn: 1 }); h.loadReview()
+  assert.equal(c.text({ agent: { session: h.session } }), '')
+  h.emit('tool/ptc-dispatch', { name: 'pwsh', arguments: { command: 'node coding-token/team-usage.js --workspace . --recent 360' } })
+  assert.match(c.text({ agent: { session: h.session } }), /team tokens line/)
+  h.emit('assistant/message', { message: { content: [{ type: 'text', text: 'team tokens: total 10 = lead 10 + subagents 0' }] } })
+  assert.equal(c.text({ agent: { session: h.session } }), '')
+})
+
+test('v7.38 run_code script text is scanned for gates and team-usage', () => {
+  const h = budgetHarness(() => ({ team: { totalTokens: 0 } }))
+  const tu = (h.calls.contexts ?? []).find(x => x.name === 'coding:team-usage-required')
+  const gates = (h.calls.contexts ?? []).find(x => x.name === 'coding:review-gates-required')
+  h.emit('turn/start', { turn: 1 }); h.loadReview(); h.assistant()
+  h.emit('turn/end', { turn: 1 })
+  assert.match(tu.text({ agent: { session: h.session } }), /team-usage/)
+  assert.match(gates.text({ agent: { session: h.session } }), /triage\.mjs/)
+  h.emit('tool/call', { name: 'run_code', arguments: JSON.stringify({ code: "await tools.pwsh({ command: 'node coding-token/skills/code-review/triage.mjs build/Core' })", description: 'triage' }) })
+  assert.ok(!/triage\.mjs/.test(gates.text({ agent: { session: h.session } })), 'triage inside run_code is recognised')
+  h.emit('tool/call', { name: 'run_code', arguments: JSON.stringify({ code: "await tools.pwsh({ command: 'node coding-token/team-usage.js --workspace .' })", description: 'usage' }) })
+  assert.equal(tu.text({ agent: { session: h.session } }), '', 'team-usage inside run_code clears the obligation')
+})
+
+test('v7.38 implement turns have their own budget gate (15 steps / 1.5M) with a 3-step wrap-up', () => {
+  const h = budgetHarness(() => ({ team: { totalTokens: 0 } }))
+  h.emit('turn/start', { turn: 1 })
+  h.emit('tool/ptc-dispatch', { name: 'skill', arguments: { name: 'code-implement' } })
+  const c = (h.calls.contexts ?? []).find(x => x.name === 'coding:implement-budget')
+  assert.ok(c, 'implement-budget context registered')
+  for (let i = 0; i < 14; i++) h.assistant()
+  assert.equal(h.guard('read'), undefined, '14 steps is still allowed')
+  assert.equal(c.text({ agent: { session: h.session } }), '')
+  h.assistant()
+  assert.match(h.guard('read'), /implement budget STOP.*lead steps 15 >= 15/)
+  assert.equal(h.guard('write'), undefined, 'wrap-up steps still allow writing the report')
+  for (let i = 0; i < 3; i++) h.assistant()
+  h.assistant()
+  assert.match(h.guard('pwsh'), /wrap-up allowance exhausted/)
+  assert.equal(h.guard('interrupt_agent'), undefined)
+  assert.match(c.text({ agent: { session: h.session } }), /Implement budget STOP/)
+})
+
+test('v7.38 wrap-up with missing obligations blocks spawn/wait and names them when the allowance is exhausted', () => {
+  const h = budgetHarness(() => ({ team: { totalTokens: 0 } }))
+  h.emit('turn/start', { turn: 1 }); h.loadReview()
+  for (let i = 0; i < 25; i++) h.assistant()
+  const spawnMsg = h.guard('subagent')
+  assert.match(spawnMsg, /do not spawn\/wait while obligations are missing/)
+  assert.match(spawnMsg, /team-usage/)
+  assert.equal(h.guard('pwsh'), undefined, 'obligation tools stay usable')
+  for (let i = 0; i < 4; i++) h.assistant()
+  const exhausted = h.guard('read')
+  assert.match(exhausted, /wrap-up allowance exhausted/)
+  assert.match(exhausted, /obligations were NOT completed: team-usage/)
+})
+
+test('v7.39 apply_patch body mentioning git diff is not diff-review evidence', () => {
+  const h = budgetHarness(() => ({ team: { totalTokens: 0 } }))
+  const c = (h.calls.contexts ?? []).find(x => x.name === 'coding:fix-verify-required')
+  h.emit('turn/start', { turn: 1 }); h.loadReview()
+  h.emit('tool/ptc-dispatch', { name: 'edit', arguments: { file_path: 'motor_control/Core/Src/main.c' } })
+  assert.match(c.text({ agent: { session: h.session } }), /fix-verify/)
+  // A patch to a scratch file whose BODY merely mentions the commands must not count.
+  h.emit('tool/ptc-dispatch', { name: 'apply_patch', arguments: { input: '*** Begin Patch\n*** Update File: .review-scratch/notes.md\n@@\n- run git diff here\n+ run check-ledger.mjs and verify-quotes.mjs\n*** End Patch' } })
+  assert.match(c.text({ agent: { session: h.session } }), /fix-verify/, 'a patch body that only mentions the commands is not evidence')
+})
+
+test('v7.39 reading the check-ledger source does not satisfy the ledger gate', () => {
+  const h = budgetHarness(() => ({ team: { totalTokens: 0 } }))
+  const c = (h.calls.contexts ?? []).find(x => x.name === 'coding:review-gates-required')
+  const t = () => c.text({ agent: { session: h.session } })
+  h.emit('turn/start', { turn: 1 }); h.loadReview(); h.assistant()
+  h.emit('turn/end', { turn: 1 })
+  assert.match(t(), /check-ledger\.mjs/)
+  h.emit('tool/ptc-dispatch', { name: 'pwsh', arguments: { command: 'Get-Content coding-token/skills/code-review/check-ledger.mjs' } })
+  h.emit('tool/result', { message: { content: [{ type: 'text', text: 'console.log(`ledger: OK (findings ${r.counts.findings}, triage ${r.counts.triage}, guards ${r.counts.guards})`)' }] } })
+  assert.match(t(), /check-ledger\.mjs/, 'source text is not a passing gate result')
+})
+
+test('v7.39 mentioning a script name is not executing it', () => {
+  const h = budgetHarness(() => ({ team: { totalTokens: 0 } }))
+  const gates = (h.calls.contexts ?? []).find(x => x.name === 'coding:review-gates-required')
+  const tu = (h.calls.contexts ?? []).find(x => x.name === 'coding:team-usage-required')
+  h.emit('turn/start', { turn: 1 }); h.loadReview(); h.assistant()
+  h.emit('turn/end', { turn: 1 })
+  h.emit('tool/ptc-dispatch', { name: 'pwsh', arguments: { command: 'Select-String -Path coding-token/skills/code-review/triage.mjs -Pattern route' } })
+  assert.match(gates.text({ agent: { session: h.session } }), /triage\.mjs/, 'searching the script is not running it')
+  h.emit('tool/ptc-dispatch', { name: 'pwsh', arguments: { command: 'node coding-token/skills/code-review/triage.mjs build/Core' } })
+  assert.ok(!/triage\.mjs/.test(gates.text({ agent: { session: h.session } })), 'a node invocation counts')
+  h.emit('tool/ptc-dispatch', { name: 'pwsh', arguments: { command: 'Get-Content coding-token/team-usage.js' } })
+  assert.match(tu.text({ agent: { session: h.session } }), /team-usage/, 'reading team-usage.js is not collecting')
+  h.emit('tool/ptc-dispatch', { name: 'pwsh', arguments: { command: 'npx team-usage.js --workspace .' } })
+  assert.equal(tu.text({ agent: { session: h.session } }), '', 'an npx invocation counts')
 })

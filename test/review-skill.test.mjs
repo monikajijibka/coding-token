@@ -152,7 +152,8 @@ test('code-review skill exists with valid frontmatter and the evidence workflow'
   assert.ok(triageSrc.includes('buildLedgerSkeleton'), 'triage must export ledger skeleton builder')
   // v7.16: divide-and-verify for large reviews (short independent reasoning units) + mechanical ledger gate; v7.14 rc.4 deny and triage E clues retained
   assert.ok(s.includes('divide-and-verify'), 'large reviews must use divide-and-verify')
-  assert.ok(s.includes('MUST use the divide-and-verify workflow below'), 'large-review routing must be mandatory')
+  assert.ok(s.includes('single-agent default'), 'v7.32 routing defaults to single-agent')
+  assert.ok(s.includes('route `single`'), 'v7.32 single route for large single-agent reviews')
   assert.ok(s.includes('Routing by size'), 'routing by size must be explicit')
   assert.ok(s.includes('<=~8 files'), 'fast-path size threshold stated')
   assert.ok(s.includes('Large-review workflow: divide-and-verify'), 'dedicated divide-and-verify section required')
@@ -183,7 +184,7 @@ test('code-review skill exists with valid frontmatter and the evidence workflow'
   assert.ok(s.includes('that number is authoritative for `files_scanned`'), 'triage files scanned is authoritative for files_scanned')
   assert.ok(s.includes('`files_scanned` auto-filled from triage'), 'triage skeleton must auto-fill files_scanned')
   assert.ok(s.includes('Immediately fill the route/scope record before deep reading'), 'route/scope record must be filled before deep reading')
-  assert.ok(s.includes('route `fast` or `fallback`, `hunters` and `verifiers` stay `[]`'), 'fast/fallback keep hunters/verifiers empty')
+  assert.ok(s.includes('route `fast`, `single` or `fallback`, `hunters` and `verifiers` stay `[]`'), 'fast/single/fallback keep hunters/verifiers empty')
   assert.ok(s.includes('`check-ledger.mjs` rejects route `fast` when files_scanned/files_requested/files_read reach >=~12 files or modules >=6'), 'route fast must be mechanically rejected for large scopes')
   assert.ok(s.includes('Record EVERY candidate verifier result as `{candidate, verdict, verifier, reason}`'), 'every candidate verifier result must be recorded')
   assert.ok(s.includes('every numbered finding has a matching `CONFIRMED` verifier record'), 'numbered findings need CONFIRMED verifier records')
@@ -208,8 +209,8 @@ test('code-review skill exists with valid frontmatter and the evidence workflow'
   assert.ok(s.includes('Quantitative claims come from the actual dynamics at the stated trigger state, never from a limiter ceiling'), 'quantitative claims must derive from actual dynamics')
   assert.ok(s.includes('PID integral grows at Ki x error per second'), 'PID integral growth example required')
   assert.ok(s.includes('Slew/current/rate limits'), 'limits are only upper bounds')
-  assert.ok(s.includes('Hunter budget (hard wall)'), 'hunter hard budget must be stated')
-  assert.ok(s.includes('~180 s of activation'), 'hunter wall-clock budget must be stated')
+  assert.ok(s.includes('Hunter budget (hard wall, v7.29)'), 'hunter hard budget must be stated')
+  assert.ok(s.includes('~120 s of activation'), 'hunter wall-clock budget must be stated')
   assert.ok(s.includes('at most ~30 s grace'), 'hunter grace window must be stated')
   assert.ok(s.includes('interrupt_agent'), 'overrunning hunters must be interrupted/replaced')
   assert.ok(s.includes('Never wait 400-500 s on one hunter'), 'must not wait 400-500 s per hunter')
@@ -217,8 +218,8 @@ test('code-review skill exists with valid frontmatter and the evidence workflow'
   assert.ok(s.includes('Report every corrected P0-P2 candidate'), 'report must disclose corrected follows-chain outcomes')
   assert.ok(triageSrc.includes('files_unread'), 'triage skeleton must include files_unread')
   // v7.21: strict replacement hunter budgets, wait/list discipline, per-spawn hunter accounting and report disclosure
-  assert.ok(s.includes('stop_at = spawn + 210 s'), 'hard stop deadline must be spawn + 210 s')
-  assert.ok(s.includes('Every replacement hunter gets its own fresh 180 s clock'), 'replacement hunters get a fresh 180 s clock')
+  assert.ok(s.includes('stop_at = spawn + 150 s'), 'hard stop deadline must be spawn + 150 s')
+  assert.ok(s.includes('Every replacement hunter gets its own fresh 120 s clock'), 'replacement hunters get a fresh 120 s clock')
   assert.ok(s.includes('timedOut: false` IS the completion or notification'), 'non-timeout wait result is already the notification')
   assert.ok(s.includes('do NOT call `list_agents` afterwards'), 'must not call list_agents after non-timeout wait')
   assert.ok(s.includes('Call `list_agents` ONLY when `wait_agent` returned `timedOut: true`'), 'list_agents restricted to timeout or interrupt/replacement')
@@ -244,7 +245,7 @@ test('code-review skill exists with valid frontmatter and the evidence workflow'
   assert.ok(s.includes('remaining grace, NOT a fixed 30 s'), 'wait must use remaining grace')
   assert.ok(s.includes('wait_agent({timeout_ms: remaining})'), 'remaining grace wait form required')
   assert.ok(s.includes('if any hunter is still running and `now >= stop_at`, call `interrupt_agent` for it right away and do not start another wait for that hunter'), 'immediate interrupt at stop_at required')
-  assert.ok(s.includes('let hunter-a finish at ~230 s instead of interrupt at spawn+210 s'), 'v7.21 hunter overrun recorded')
+  assert.ok(s.includes('let wrap happen at ~227 s and interrupt at ~340 s instead of stopping at spawn+150 s'), 'v7.29 overrun recorded')
   assert.ok(s.includes('Scope sanity check'), 'report must include scope sanity check')
   assert.ok(s.includes('A screenshot with collapsed `Inc` and `Startup` still requests those folders'), 'collapsed folders still requested')
   // v7.23: verifier mechanism/severity split, state-transition table, per-round identity, coverage manifest, wait minimum, references split
@@ -284,18 +285,24 @@ test('code-review skill exists with valid frontmatter and the evidence workflow'
   // v7.25: lean core + on-demand references, one-time skill loading, verifier budget, list_agents capacity exception, tighter hunter budget, model disclosure
   assert.ok(coreText.includes('Loading discipline (v7.25, hard)'), 'loading discipline required in core')
   assert.ok(coreText.includes('load `code-review` ONCE per review'), 'load code-review once per review')
-  assert.ok(coreText.includes('do NOT call the `skill` tool for `code-review` again'), 'no repeated code-review skill calls')
-  assert.ok(coreText.includes('`skill` called 4 times in 2 s'), 'v7.24 repeated-skill failure recorded')
+  assert.ok(coreText.includes('do NOT call the `skill` tool for it again in the same review'), 'no repeated code-review skill calls')
+  assert.ok(coreText.includes('If a loaded skill/reference was pruned,'), 'prune-safe no-reload rule required')
   assert.ok(coreText.includes('references/ledger.md') && coreText.includes('references/high-yield.md') && coreText.includes('references/embedded.md') && coreText.includes('references/divide.md') && coreText.includes('references/evidence.md') && coreText.includes('references/report.md'), 'core must point to every on-demand reference')
   assert.ok(coreText.includes('Verifier budget (v7.25, mechanical)'), 'verifier budget rule required')
   assert.ok(coreText.includes('at most 12 verifier sessions per review IN TOTAL'), '12 verifier session cap required')
   assert.ok(coreText.includes('check-ledger rejects >2 verifier records per verifier identity and verifiers_spawned >12'), 'verifier budget mechanically enforced')
-  assert.ok(s.includes('<=~6 assistant steps / <=~12k output tokens'), 'hunter budget tightened')
-  assert.ok(s.includes('ran out of room at ~149 s before finishing'), 'v7.24 hunter room failure recorded')
+  assert.ok(s.includes('<=~4 assistant steps / <=~8k output tokens'), 'hunter budget tightened to 4 steps / 8k output')
+  assert.ok(!s.includes('~180 s of activation') && !s.includes('<=~6 assistant steps / <=~12k output tokens'), 'old hunter budget thresholds must not return')
+  assert.ok(s.includes('observed 7.29 hunter-c: 28 steps / ~49k output / 2.16M'), 'v7.29 hunter overrun recorded')
   assert.ok(s.includes('ONCE immediately before launching a new verifier/hunter batch to count free active-child slots'), 'list_agents capacity-precheck exception required')
   assert.ok(coreText.includes('actual model `provider/model` and `reasoningEffort`'), 'model/reasoning disclosure required')
   assert.ok(coreText.includes('do not attribute quality/cost changes solely to the workflow version'), 'model-change confound disclosure required')
   assert.ok(existsSync(join(refDir, 'ledger.md')) && existsSync(join(refDir, 'high-yield.md')) && existsSync(join(refDir, 'evidence.md')) && existsSync(join(refDir, 'report.md')), 'on-demand reference files must exist')
+  // v7.32: working state + review->implementation handoff
+  assert.ok(existsSync(join(refDir, 'work-state.md')) && existsSync(join(refDir, 'handoff.md')), 'work-state and handoff references must exist')
+  assert.ok(s.includes('Working state (v7.32)'), 'work-state discipline required')
+  assert.ok(s.includes('references/work-state.md') && s.includes('references/handoff.md'), 'work-state/handoff pointers required')
+  assert.ok(s.includes('survives compaction'), 'work-state compaction durability stated')
   // v7.26: actual reasoning tier/provider-model, generalized P0/P1 escalation anchors, corrected P3->P2 upgrade evidence, further lean core
   assert.ok(coreText.length <= 26000, 'v7.26 core must be <=26k chars after divide.md split')
   assert.ok(coreText.includes('never write `default` as a placeholder'), 'reasoning placeholder forbidden in core')
@@ -308,6 +315,12 @@ test('code-review skill exists with valid frontmatter and the evidence workflow'
   assert.ok(s.includes('If the original corrected_severity is P3 and a follow-up CONFIRMED grades the residual P0-P2'), 'P3->P2 upgrade rule required')
   assert.ok(s.includes('the follow-up MUST carry non-empty `escalation_evidence` justifying the upgrade'), 'P3->P2 escalation evidence required')
   assert.ok(existsSync(join(refDir, 'divide.md')), 'divide.md reference must exist')
+  // v7.27: subagent tokens in the team ledger
+  assert.ok(coreText.includes('team-usage.js'), 'core must require running team-usage.js for divide reviews')
+  assert.ok(coreText.includes('use that final snapshot for report item 5 and the ledger `team_usage` field'), 'ledger team_usage field required')
+  assert.ok(s.includes('team tokens: total <T> = lead <L> + subagents <S>'), 'report must print the team totals line')
+  assert.ok(s.includes('Team token accounting (v7.27'), 'ledger.md must document the team_usage schema')
+  assert.ok(s.includes('never zero-filled'), 'missing children must not be zero-filled')
   // v7.14/v7.15 prose rules were intentionally reverted; do not silently reintroduce them
   assert.ok(!s.includes('Read-batch format:'), 'v7.15 hard read-batch prose must stay reverted')
   assert.ok(!s.includes('Policy comments do NOT excuse OK-without-action'), 'v7.15 accepted-design strong text must stay reverted')
@@ -370,4 +383,120 @@ test('quote check: all-real ledger passes; missing file/quote rejected', () => {
   assert.equal(bad.fail, 2)
   assert.match(bad.results[0].reason, /cannot read file/)
   assert.match(bad.results[1].reason, /missing file\/line\/quote/)
+})
+
+test('team-coding skill exists with valid frontmatter, write-collab brief and Lead verification rules', () => {
+  const p = join(root, 'skills', 'team-coding', 'SKILL.md')
+  assert.ok(existsSync(p), 'skills/team-coding/SKILL.md must exist')
+  const s = readFileSync(p, 'utf8')
+  const meta = parseSkillFrontmatter(s)
+  assert.equal(meta.name, 'team-coding')
+  assert.ok(meta.description.includes('write scope') || meta.description.includes('write scopes'))
+  for (const phrase of [
+    'When to use it', 'Do **not** use it for a one-file small edit',
+    'Write scopes:', 'Scopes MUST be disjoint', 'one writer per file',
+    'Spawn at most 2-3 implementers', 'self-contained', 'Lead: write the brief before spawning',
+    'Implementer brief template', '完成:', '证据:', '风险/未覆盖:',
+    'Lead integration (mandatory)', 'read the actual diff/files yourself',
+    'Run the acceptance build/tests yourself', 'Two failed attempts',
+    'no commit/push/GitHub', 'team-usage.js', 'code-review',
+  ]) assert.ok(s.includes(phrase), 'team-coding missing: ' + phrase)
+  const preset = readFileSync(join(root, 'presets', 'coding-static.json'), 'utf8')
+  assert.ok(preset.includes('dsh-coding-token') && preset.includes("'skills'"), 'Coding preset must resolve the package skills dir')
+})
+
+test('v7.28 divide.md has subagent brief, replacement cost rule and two-strike rule', () => {
+  const s = readFileSync(join(root, 'skills', 'code-review', 'references', 'divide.md'), 'utf8')
+  for (const phrase of [
+    'Subagent brief, replacement cost rule and two-strike rule (v7.28)',
+    '**non-goals**', 'Replacement cost rule', 'roughly <~300 lines or one isolated function',
+    'taken_over_by', 'Replacement brief', 'what the previous hunter returned',
+    'Two-strike rule', 'return UNVERIFIED/[] and state which evidence is missing',
+    'overlapping file/line ranges to different hunters',
+  ]) assert.ok(s.includes(phrase), 'divide.md missing: ' + phrase)
+})
+
+test('v7.29 cost controls: whole-review budget, diff review, wait cap and stm32-workflow ban', () => {
+  const skillDir = join(root, 'skills', 'code-review')
+  const coreText = readFileSync(join(skillDir, 'SKILL.md'), 'utf8')
+  let s = coreText
+  for (const fn of readdirSync(join(skillDir, 'references')).sort()) if (fn.endsWith('.md')) s += '\n' + readFileSync(join(skillDir, 'references', fn), 'utf8')
+  for (const phrase of [
+    'Whole-review budget (v7.29, hard)', '<=~30 assistant steps total', '<=~3M tokens', '8.48M',
+    'never wait longer or spawn another hunter to "check a little more"',
+    '~120 s of activation', 'warn_at = spawn + 120 s', 'stop_at = spawn + 150 s',
+    '<=~4 assistant steps / <=~8k output tokens', 'wait_agent` timeout must be <=120000 ms',
+    'Any wait error or timeout is NOT a completion', "immediately recompute every running hunter's checkpoints from its recorded spawn time",
+    'call `interrupt_agent` for it right away',
+    'Fix-verify / diff review (v7.29, default after a fix)', 'git diff', 'git status', 'changed files/hunks',
+    '`files_requested` = changed files only', 'direct callers are read-only context', 'run triage on changed files only',
+    'do NOT spawn 3 hunters or re-read all ~20 unchanged files',
+    'Divide only for a large diff or independent modules',
+    'After a fix round, default to changed hunks unless the user explicitly requests a full-tree re-review',
+    'No stm32-workflow for read-only reviews',
+    'do NOT load it here', 'references/embedded.md',
+    'after those gates pass', 'as the LAST tool call before writing the final report',
+    'check-ledger.mjs` + `verify-quotes.mjs`', '7.35M', '1.13M', 'final snapshot',
+  ]) assert.ok(s.includes(phrase), 'v7.29 cost-control missing: ' + phrase)
+  assert.ok(!coreText.includes('warn_at=spawn+180 s') && !coreText.includes('stop_at=spawn+210 s'), 'old 180/210 s budget must not return to SKILL')
+})
+
+test('v7.30 catalog-visible stm32-workflow rule, stage budget gate and edit-round closing', () => {
+  const skillDir = join(root, 'skills', 'code-review')
+  const coreText = readFileSync(join(skillDir, 'SKILL.md'), 'utf8')
+  const meta = parseSkillFrontmatter(coreText)
+  for (const phrase of [
+    'do NOT load stm32-workflow', 'keep stm32-workflow for build/flash', 'load this skill alone first',
+    'If a loaded skill/reference was pruned,', 'do not reload it: use the compact checklist you already wrote',
+    'No stm32-workflow for read-only reviews:', 'do NOT load it here', 'keep `stm32-workflow` for build/flash tasks',
+    'mandatory post-wave `--gate`', 'After a later edit turn, this snapshot is stale:',
+    'rerun fix-verify on changed hunks and re-collect team-usage last',
+  ]) assert.ok(coreText.includes(phrase), 'v7.30 SKILL missing: ' + phrase)
+  assert.ok(meta.description.includes('For pure read-only reviews do NOT load stm32-workflow'), 'catalog description must carry the read-only no-load rule before the skill body is read')
+  assert.ok(meta.description.includes('use references/embedded.md for STM32 checks'), 'catalog description points to embedded reference')
+  const divide = readFileSync(join(skillDir, 'references', 'divide.md'), 'utf8')
+  for (const phrase of [
+    'Stage budget gate (v7.30, mandatory)', 'after the first hunter wave returns',
+    'before ANY verifier batch or replacement spawn', '--gate', 'lead.calls < 30', 'team.totalTokens < 3000000',
+    'STOP', 'exit code 3', 'spawn no hunter/verifier, add no wait or replacement',
+    'first check at 4.8M, final 10.56M',
+  ]) assert.ok(divide.includes(phrase), 'v7.30 divide gate missing: ' + phrase)
+  const tc = readFileSync(join(root, 'skills', 'team-coding', 'SKILL.md'), 'utf8')
+  for (const phrase of [
+    'v7.30: close the edit round', 'Final team accounting (mandatory)', 'team-usage.js', 'never reuse it',
+    'Review the changed hunks after edits', 'fix-verify / diff review path', 'changed files only',
+    'A successful build or test is not a review', 'full-tree review only when the user explicitly asks for it',
+  ]) assert.ok(tc.includes(phrase), 'v7.30 team-coding missing: ' + phrase)
+})
+
+test('v7.33 code-implement skill exists with valid frontmatter and the implementation workflow', () => {
+  const p = join(root, 'skills', 'code-implement', 'SKILL.md')
+  assert.ok(existsSync(p), 'skills/code-implement/SKILL.md must exist')
+  const s = readFileSync(p, 'utf8')
+  const meta = parseSkillFrontmatter(s)
+  assert.equal(meta.name, 'code-implement')
+  assert.ok(meta.description.length > 80, 'description must be non-trivial')
+  for (const phrase of [
+    'Understand', 'Locate', 'Design', 'Implement', 'Verify', 'Review the diff', 'Deliver',
+    'root cause', 'every affected caller', 'state transitions', 'reproducing', 'build entry',
+    'git diff', 'work-state', 'handoff', 'team-coding', 'stm32-workflow', 'No commit/push/GitHub',
+    'Re-collect team-usage', 'single agent',
+  ]) assert.ok(s.includes(phrase), 'code-implement missing: ' + phrase)
+})
+
+test('v7.35: inline work-state marker, single-route team accounting, fix-verify and pre-edit snapshot rules', () => {
+  const core = readFileSync(join(root, 'skills', 'code-review', 'SKILL.md'), 'utf8')
+  for (const phrase of [
+    'in assistant text emit a fenced ```work-state``` JSON block:', '"goal":"..."', '"phase":"review"',
+    'It survives compaction and renders automatically',
+    'mandatory for divide and single', 'For route `single` (no subagents) still collect the final team-usage',
+  ]) assert.ok(core.includes(phrase), 'v7.35 SKILL missing: ' + phrase)
+  const impl = readFileSync(join(root, 'skills', 'code-implement', 'SKILL.md'), 'utf8')
+  for (const phrase of [
+    'fix-verify / diff review path on the changed hunks',
+    'Snapshot BEFORE editing (v7.35, hard)', 'never take an after-edit copy and rename it `post-*`/`pre-*` as a pre-change snapshot',
+    'A post-edit copy is not a rollback point',
+  ]) assert.ok(impl.includes(phrase), 'v7.35 code-implement missing: ' + phrase)
+  const report = readFileSync(join(root, 'skills', 'code-review', 'references', 'report.md'), 'utf8')
+  assert.ok(report.includes('mandatory for divide and single'), 'report team-token line covers single')
 })

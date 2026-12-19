@@ -244,7 +244,7 @@ test('check-ledger: missing or malformed route/scope fields are rejected', () =>
   const d = good(); delete d.route; delete d.files_scanned; d.files_requested = 0; d.files_read = 5; d.modules = 0; d.hunters = 'none'; delete d.verifiers
   const r = check(d)
   assert.equal(r.ok, false)
-  assert.ok(r.errors.some(e => e.includes('route must be "fast", "divide" or "fallback"')))
+  assert.ok(r.errors.some(e => e.includes('route must be "fast", "single", "divide" or "fallback"')))
   assert.ok(r.errors.some(e => e.includes('files_scanned must be a non-negative integer')))
   assert.ok(r.errors.some(e => e.includes('files_requested must be >= 1')))
   assert.ok(r.errors.some(e => e.includes('files_read (5) cannot exceed files_requested (0)')))
@@ -416,6 +416,48 @@ test('check-ledger: v7.25 verifier budget caps sessions at 12 and records per ve
   d.verifiers.push({ candidate: 'C3', verdict: 'REFUTED', verifier: 'verifier-1', reason: 'third related candidate' })
   r = checkLedger(d)
   assert.ok(r.errors.some(e => e.includes('verifier-1 has 3 records; one verifier may handle at most 2 related candidates')), 'three records per verifier rejected')
+})
+
+const teamBuckets = (i, o, c) => ({ inputTokens: i, outputTokens: o, cacheReadTokens: c, cacheWriteTokens: 0 })
+const teamOK = () => ({
+  lead: teamBuckets(10, 5, 20),
+  subagents: [
+    { name: 'hunter-A', role: 'hunter', interrupted: false, source: 'projcache', ...teamBuckets(1, 1, 1) },
+    { name: 'hunter-B', role: 'hunter', interrupted: false, source: 'projcache', ...teamBuckets(1, 1, 1) },
+    { name: 'hunter-C', role: 'hunter', interrupted: false, source: 'projcache', ...teamBuckets(1, 1, 1) },
+    { name: 'verifier-1', role: 'verifier', interrupted: false, source: 'projcache', ...teamBuckets(2, 2, 2) },
+    { name: 'verifier-2', role: 'verifier', interrupted: false, source: 'projcache', ...teamBuckets(2, 2, 2) },
+  ],
+  totals: teamBuckets(17, 12, 27),
+  totalTokens: 56,
+  interruptedTokens: 0,
+  missing: [],
+  source: 'team-usage.js',
+})
+
+test('check-ledger: v7.27 team_usage arithmetic is mechanically enforced', () => {
+  let d = large(); d.team_usage = teamOK()
+  let r = check(d)
+  assert.equal(r.ok, true, r.errors.join('\\n'))
+  d = large(); d.team_usage = teamOK(); d.team_usage.totals.inputTokens = 99
+  r = check(d)
+  assert.ok(r.errors.some(e => e.includes('team_usage.totals.inputTokens (99) must equal lead (10) + sum of subagents (7)')), 'totals must equal lead + children')
+  d = large(); d.team_usage = teamOK(); d.team_usage.totalTokens = 1
+  r = check(d)
+  assert.ok(r.errors.some(e => e.includes('team_usage.totalTokens (1) must equal the sum of totals buckets (56)')), 'totalTokens arithmetic enforced')
+  d = large(); d.team_usage = teamOK(); d.team_usage.subagents[0].interrupted = true
+  r = check(d)
+  assert.ok(r.errors.some(e => e.includes('team_usage.interruptedTokens (0) must equal the sum of interrupted subagent tokens (3)')), 'interrupted waste arithmetic enforced')
+})
+
+test('check-ledger: v7.27 divide ledgers must account every spawned subagent in team_usage or missing', () => {
+  const trimmed = () => { const t = teamOK(); t.subagents = t.subagents.slice(0, 4); t.totals = teamBuckets(15, 10, 25); t.totalTokens = 50; return t }
+  let d = large(); d.team_usage = trimmed()
+  let r = check(d)
+  assert.ok(r.errors.some(e => e.includes('spawned subagent "verifier-2" is absent from team_usage.subagents and team_usage.missing')), 'unaccounted spawned verifier rejected')
+  d = large(); d.team_usage = trimmed(); d.team_usage.missing = [{ name: 'verifier-2', reason: 'no projection cache and no readable session log' }]
+  r = check(d)
+  assert.equal(r.ok, true, r.errors.join('\\n'))
 })
 
 test('check-ledger: v7.26 model must be provider/model and reasoning must be an actual tier (not default placeholder)', () => {
@@ -602,4 +644,20 @@ test('check-ledger: v7.23 verifier mechanism/severity split keeps a confirmed me
   d = large(); d.verifiers.push({ candidate: 'F4', verdict: 'CONFIRMED', verifier: 'v9', reason: 'ok', severity: 'high' })
   r = checkLedger(d)
   assert.ok(r.errors.some(e => e.includes('verifiers') && e.includes('severity must look like P0, P1, P2 or P3')), 'bad severity format rejected')
+})
+
+test('v7.32 single route: large single-agent review with full gates passes; subagents rejected', () => {
+  const single = () => { const d = large(); d.route = 'single'; d.hunters = []; d.verifiers = []; d.state_transitions = []; return d }
+  let r = check(single())
+  assert.equal(r.ok, true, r.errors.join('\n'))
+  let d = single(); d.hunters = [{ name: 'hunter-a', scope: 'x', status: 'completed' }]
+  r = check(d)
+  assert.ok(r.errors.some(e => e.includes('route "single" must not list hunters/verifiers')), 'single with hunters rejected')
+  d = single(); d.hunters_spawned = 1
+  r = checkLedger(d)
+  assert.ok(r.errors.some(e => e.includes('route "single" must have hunters_spawned=0')), 'single with spawn count rejected')
+  // single still requires the mechanical gates: missing triage dispositions fails
+  d = single(); d.triage = ['A=0 B=1 C=0']
+  r = check(d)
+  assert.equal(r.ok, false, 'single without triage dispositions fails the general gate')
 })

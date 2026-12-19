@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { readFileSync, existsSync } from 'node:fs'
+import { readFileSync, existsSync, mkdtempSync, mkdirSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { fileURLToPath } from 'node:url'
 import { dirname, join } from 'node:path'
 import { apply, inject, name, internals } from '../index.js'
@@ -11,24 +12,31 @@ const root = join(here, '..')
 
 /** Minimal Cordis-like context capturing registrations. */
 function fakeCtx() {
-  const registered = { projections: [], commands: [], effects: [] }
+  const registered = { projections: [], handles: [], commands: [], effects: [], contexts: [] }
   const ctx = {
     sessionProjections: {
       async register(def) {
         registered.projections.push(def)
         const states = new WeakMap()
-        return {
+        const handle = {
+          key: def.key,
           stateOf(session) {
             if (!states.has(session)) states.set(session, def.init({}, 0))
             return states.get(session)
           },
+          setStateForTest(session, state) { states.set(session, state) },
         }
+        registered.handles.push(handle)
+        return handle
       },
     },
     commands: {
       register(def) { registered.commands.push(def); return () => {} },
     },
-    get(key) { return key === 'commands' ? ctx.commands : undefined },
+    systemPrompt: {
+      context(spec) { registered.contexts.push(spec); return () => {} },
+    },
+    get(key) { if (key === 'commands') return ctx.commands; if (key === 'systemPrompt') return ctx.systemPrompt; return undefined },
     effect(fn) { const d = fn(); registered.effects.push(d); return d },
   }
   return { ctx, registered }
@@ -43,8 +51,8 @@ test('plugin exports name and injects sessionProjections', () => {
 test('apply registers the codingTokens projection with a valid schema and view', async () => {
   const { ctx, registered } = fakeCtx()
   await apply(ctx)
-  assert.equal(registered.projections.length, 1)
-  const def = registered.projections[0]
+  assert.equal(registered.projections.length, 2)
+  const def = registered.projections.find(d => d.key === 'codingTokens')
   assert.equal(def.key, 'codingTokens')
   assert.equal(def.stateVersion, 3)
   const s = def.init({}, 0)
@@ -90,11 +98,48 @@ test('apply registers /tokens command and its handler summarizes a session', asy
   assert.equal(bad.kind, 'error')
 })
 
+test('v7.27 /tokens team aggregates lead + child sessions from fixtures', async () => {
+  const base = mkdtempSync(join(tmpdir(), 'tokens-team-'))
+  const sessionsRoot = join(base, 'sessions')
+  const wsDir = join(sessionsRoot, 'ws')
+  const projcacheRoot = join(base, 'projcache')
+  mkdirSync(wsDir, { recursive: true })
+  mkdirSync(projcacheRoot, { recursive: true })
+  mkdirSync(join(wsDir, 'session-parent'), { recursive: true })
+  writeFileSync(join(wsDir, 'session-parent', 'session.v4.jsonl.zstd'), [
+    { type: 'session', id: 'session-parent', cwd: '/wk' },
+    { type: 'assistant/message', data: { message: { usage: { inputTokens: 10, outputTokens: 5, cacheReadTokens: 20, cacheWriteTokens: 0 } } } },
+    { type: 'subagent/catalog', data: { childId: 'child-h1', name: 'hunter-a', childCreatedAt: 1 } },
+  ].map(e => JSON.stringify(e)).join('\n') + '\n')
+  writeFileSync(join(projcacheRoot, 'child-h1.json'), JSON.stringify({ version: 7, record: { rows: { codingTokens: { val: { calls: 2, inputTokens: 7, outputTokens: 3, cacheReadTokens: 9, cacheWriteTokens: 0 } } } } }))
+  const oldS = process.env.CODING_TOKEN_SESSIONS_ROOT
+  const oldP = process.env.CODING_TOKEN_PROJCACHE_ROOT
+  process.env.CODING_TOKEN_SESSIONS_ROOT = sessionsRoot
+  process.env.CODING_TOKEN_PROJCACHE_ROOT = projcacheRoot
+  try {
+    const { ctx, registered } = fakeCtx()
+    await apply(ctx)
+    const cmd = registered.commands[0]
+    const res = cmd.handler({ agent: { session: { id: 'session-parent' } }, rawInput: 'team' })
+    assert.equal(res.kind, 'success')
+    assert.match(res.text, /agent team/)
+    assert.match(res.text, /hunter hunter-a: 19 tokens \(projcache\)/)
+    assert.match(res.text, /sessions: 2/)
+    const plain = cmd.handler({ agent: { session: { id: 'session-parent' } }, rawInput: '' })
+    assert.match(plain.text, /Token usage/)
+    const missing = cmd.handler({ agent: { session: { id: 'nope' } }, rawInput: 'team' })
+    assert.equal(missing.kind, 'error')
+  } finally {
+    if (oldS === undefined) delete process.env.CODING_TOKEN_SESSIONS_ROOT; else process.env.CODING_TOKEN_SESSIONS_ROOT = oldS
+    if (oldP === undefined) delete process.env.CODING_TOKEN_PROJCACHE_ROOT; else process.env.CODING_TOKEN_PROJCACHE_ROOT = oldP
+  }
+})
+
 test('apply tolerates a context without commands (headless)', async () => {
   const { ctx, registered } = fakeCtx()
   delete ctx.commands
   await apply(ctx)
-  assert.equal(registered.projections.length, 1)
+  assert.equal(registered.projections.length, 2)
   assert.equal(registered.commands.length, 0)
 })
 
@@ -120,7 +165,7 @@ test('apply wires the dynamic Coding preset publisher behind the optional agentP
   await apply(ctx)
   assert.deepEqual(injected?.deps, ['agentPresets'])
   assert.equal(typeof injected.callback, 'function')
-  assert.ok(registered.projections.length === 1, 'projection still registered before preset wiring')
+  assert.ok(registered.projections.length === 2, 'projections still registered before preset wiring')
 })
 
 test('bundle patch mounts the root plugin; the static fallback carries the Coding preset rows (dynamic registration owns the id)', () => {
@@ -157,4 +202,71 @@ test('REGRESSION batching into run_code does not trigger the tool fan-out hint',
   Array.from({ length: 20 }).forEach(() => { s = applyEvent(s, { type: 'tool/ptc-dispatch', data: { name: 'read', isError: false } }) })
   const v = internals.viewOf(s)
   assert.ok(!v.hints.some(h => h.includes('工具调用偏多')), 'batching must not be flagged as fan-out')
+})
+
+test('v7.32 apply registers the codingWorkState projection and a gated work-state context', async () => {
+  const { ctx, registered } = fakeCtx()
+  await apply(ctx)
+  const ws = registered.projections.find(d => d.key === 'codingWorkState')
+  assert.ok(ws, 'codingWorkState projection registered')
+  assert.equal(ws.stateVersion, 1)
+  const s0 = ws.init({}, 0)
+  assert.deepEqual(ws.stateSchema.parse(s0), s0)
+  assert.throws(() => ws.stateSchema.parse({ ...s0, reads: -1 }))
+  assert.throws(() => ws.stateSchema.parse(null))
+  const ctxSpec = registered.contexts.find(c => c.name === 'coding:work-state')
+  assert.ok(ctxSpec, 'work-state context registered')
+  const session = {}
+  assert.equal(ctxSpec.text({ agent: { session } }), '', 'inactive session renders nothing')
+  // Activate via a code-review skill load, then the context renders the work-state.
+  let st = ws.init({}, 0)
+  st = ws.apply(st, { type: 'tool/ptc-dispatch', data: { name: 'skill', arguments: { name: 'code-review' } } })
+  assert.equal(st.active, true)
+  const view = ws.wire.view(st)
+  assert.equal(view.active, true)
+  assert.deepEqual(ws.wire.viewSchema.parse(view), view)
+})
+
+test('v7.32 work-state context survives a simulated compaction replay (checkpoint + suffix)', async () => {
+  const { ctx, registered } = fakeCtx()
+  await apply(ctx)
+  const ws = registered.projections.find(d => d.key === 'codingWorkState')
+  const events = [
+    { type: 'turn/start', data: { turn: 1 } },
+    { type: 'tool/ptc-dispatch', data: { name: 'skill', arguments: { name: 'code-implement' } } },
+    { type: 'assistant/message', data: { message: { content: [{ type: 'text', text: '```work-state\n{"goal":"fix yaw reset","constraints":["keep fail-safe stop"]}\n```' }] } } },
+    { type: 'compaction/prune', data: { shadowedTokenCount: 100 } },
+  ]
+  let full = ws.init({}, 0)
+  for (const e of events) full = ws.apply(full, e)
+  // checkpoint after 2 events, then replay the suffix
+  let ck = ws.init({}, 0)
+  for (const e of events.slice(0, 2)) ck = ws.apply(ck, e)
+  let replay = ck
+  for (const e of events.slice(2)) replay = ws.apply(replay, e)
+  assert.deepEqual(replay, full, 'checkpoint + suffix replay equals full replay')
+  assert.equal(replay.goal, 'fix yaw reset')
+  assert.equal(replay.pruned, true)
+})
+
+test('v7.35 inject includes systemPrompt (host work-state context can register)', () => {
+  assert.ok(inject.includes('sessionProjections'))
+  assert.ok(inject.includes('systemPrompt'), 'systemPrompt must be injected so the work-state context reaches the model')
+})
+
+test('v7.35 work-state context renders the persisted state once active (not just inactive empty string)', async () => {
+  const { ctx, registered } = fakeCtx()
+  await apply(ctx)
+  const ws = registered.projections.find(d => d.key === 'codingWorkState')
+  const handle = registered.handles.find(h => h.key === 'codingWorkState')
+  const ctxSpec = registered.contexts.find(c => c.name === 'coding:work-state')
+  const session = {}
+  let st = ws.init({}, 0)
+  st = ws.apply(st, { type: 'tool/ptc-dispatch', data: { name: 'skill', arguments: { name: 'code-review' } } })
+  assert.equal(st.active, true, 'code-review skill activates the work-state')
+  handle.setStateForTest(session, st)
+  const text = ctxSpec.text({ agent: { session } })
+  assert.ok(text.length > 0, 'active work-state must render into the model prompt')
+  assert.match(text, /\[coding work-state\] phase=review/)
+  assert.match(text, /Output target ~8k this phase/)
 })

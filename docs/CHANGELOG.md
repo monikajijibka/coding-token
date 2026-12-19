@@ -587,3 +587,254 @@ pstack 来源（用户指明的网上资料）：<https://github.com/poteto/plug
 - 旧 579 台账用新 check-ledger 实测 **FAIL (2 errors)**：`reasoning=default` 占位、P2-1 跟随 corrected P3 却无 escalation_evidence——与审查结论一致；旧台账未修改。
 - 未重启 DSH、未改 profile/运行副本/配置、未提交/未推送（HEAD=origin/main=3581c57，用户自行更新远端）。
 - **未验证/待新会话确认**：v7.26 真实效果（正确写 max 等推理档与 provider、NORMAL_INPUT P2 不再无证据升 P1、yaw-hold/seq 跨轮稳定、P3→P2 升级有据、divide 参考只读一次、skill 调用减少）需固定模型重跑新会话验证。
+## 2026-12-18 v7.27（子代理 Token 纳入总账：team-usage 收集器、/tokens team、ledger team_usage 机检）
+
+### 依据
+- 多轮真实审查（57f/cd/579/6ab）的父会话 token 统计均不含子代理：6ab 审查回合父会话 3.08M，但 11 个子代理另耗约 3.7M（团队合计 13M 中 lead 9.3M/两回合）；面板与 /tokens 只显示本会话，成本低估约 30–50%。v7.23 已有纯聚合函数但缺采集接线。
+
+### 变更
+- **新增 `team-usage.js`（包根，零依赖，CLI+库两用，package.json 增 `./team-usage` export 与 files 项）**：`collectTeamUsage({sessionId|workspace+recentMinutes, roots})` 解析父会话日志（zstd 魔数自动解压，否则 utf8；容忍坏行）取 lead 用量（assistant/message usage 折叠，含 workbuddyCredits）与 `subagent/catalog` 的 childId/name；`interrupt_agent` 参数（`{agent}`）标记中断；每个子代理优先读投影缓存 `codingTokens` 行（source=projcache），缺失回退折叠子会话日志（source=log-fold），再缺失进 `missing`（不计零）；role 按 hunter/verifier 前缀；复用 `stats.js aggregateTeamUsage/costPerFinding/formatTeamSummary` 输出团队合计、分角色、中断浪费、每确认缺陷成本；`renderTeamReport` 生成人读报告；roots 可用 `CODING_TOKEN_SESSIONS_ROOT`/`CODING_TOKEN_PROJCACHE_ROOT` 环境变量覆盖（测试用）。CLI：`--session <id> | --workspace <dir> --recent <min>`、`--json`、`--findings <n>`。
+- **`/tokens team` 命令模式**：index.js handler 识别 rawInput 含 team 时同步跑收集器返回团队报告（可带 `findings=N` 算每缺陷成本）；失败返回可读错误不抛；无 team 时行为不变。面板投影仍只折本会话（宿主无子会话用量事件，不虚构）。
+- **ledger `team_usage` 机检（check-ledger）**：可选对象 `{lead, subagents[], totals, totalTokens, interruptedTokens, missing[], source}`；校验四桶非负整数、totals==lead+Σsubagents（逐桶）、totalTokens==桶和、interruptedTokens==中断子代理桶和、subagents 名字唯一；divide 路由下每个 spawn 的 hunter/verifier 身份必须出现在 subagents 或 missing，否则报错。
+- **SKILL/references**：Stage 3 要求 divide 审查在终报前跑 `team-usage.js`、`--json` 写入 ledger `team_usage`、报告第 5 项打印团队总账行（total=lead+subagents、中断浪费、每确认缺陷成本、missing 名单）；report.md 增团队行模板；ledger.md 增 team_usage schema 与 missing 不计零规则。
+- **测试**：新增 `test/team-usage.test.mjs`（夹具：projcache 子+仅日志子+缺失子+中断标记+credits；findRecentSession 选择最新匹配会话；CLI 用文件 fd stdio 避开沙箱管道）；check-ledger 增 team_usage 算术/覆盖正负例；plugin.test 增 `/tokens team` 夹具用例；review-skill 增 SKILL/report/ledger 团队总账断言。
+
+### 验证
+- 真实数据：`node coding-token/team-usage.js --session session-6ab378f3-...` 输出 lead 132,426/98,481/9,034,368（与投影逐字一致）、11 子代理全部 projcache 源、4 个 interrupted 标记正确、团队合计 13M（lead 9.3M + 子代理 3.7M）、中断浪费 1.5M、credits lead 25.66（children n/a 如实标注）。
+- `npm test --silent` → **129/129 pass**；`npm run check:upstream --silent` → OK exit 0、0 WARN；`git -c core.whitespace=cr-at-eol diff --check` → exit 0。
+- 未重启 DSH、未改 profile/运行副本/配置、未提交/未推送（HEAD=origin/main=3581c57，用户自行更新远端）。
+- **未验证/待新会话确认**：Coding 会话内模型是否真在 Stage 3 跑 team-usage.js 并写入 team_usage/打印团队行，需新会话验证；投影缓存滞后与 children credits 缺失为已知限制。
+## 2026-12-19 v7.28（把 playbook 的子代理协作纪律用于改代码：team-coding + 审查 brief/替换判据 + 子代理时间账）
+
+### 依据
+- 用户要求“不只审查，之后还得改代码”。playbook 06-协作细则的优点：组队判据（每加成员须压缩真实等待/返工）、任务书（目标/验收/非目标）、写范围互斥/共享文件一人主笔、队友交付格式（完成/改动/证据/风险建议）、接手三件套、两次失败上报、按成员记时间账。Coding 之前只有只读 code-review 的 hunter/verifier，缺少实现任务的团队规则和 per-subagent 墙钟。
+
+### 变更
+- **新增 `skills/team-coding/SKILL.md`（Coding 预设 skill 目录自动发现）**：用于改代码而非只读审查。触发：≥2 个独立写范围/大任务且并行压缩关键路径；单文件小改/接口未定/共享文件瓶颈不要用；每加一个 implementer 必须省真实时间。Lead 先写 brief（目标/非目标/验收命令/互斥写范围/共享文件 Lead-only/禁止 commit push、不改 DSH 配置/预算约 8-10 分钟）；最多 2-3 个 implementer 并行；每个 prompt 自包含；实现者只改自己范围，按「完成/改动/证据/风险未覆盖/建议下一步」交付，同一阻塞两次失败即停止报告；Lead 必须自己读实际 diff、跑构建/测试验证、整合并负责最终报告，不能只信摘要；replacement/handoff 必带已试/已改/剩余/阻塞；随后可用 code-review 独立复核，/tokens team 看团队成本。
+- **审查侧 v7.28（`references/divide.md` + SKILL 指针）**：hunter/verifier brief 必须包含 goal/scope/non-goals/acceptance/evidence bar/budget；hunter 行段尽量互斥避免重复读；**替换成本判据**（剩余 <~300 行或单函数/单个问题 → Lead 自己读并记 `taken_over_by`，不硬补 2-3 个 hunter）；**replacement brief** 必带上一轮返回/已排除/剩余区间；**两次追证不闭合** → UNVERIFIED/[] 写明缺什么证据，不猜；JSON schema 不变。
+- **子代理时间账（team-usage.js）**：每个子代理加 `elapsedSec`（catalog childCreatedAt→子会话日志最后事件，缺子日志为 null），新增 `timing` 汇总（timed/untimed/totalSec/averageSec/slowest/interruptedSec）；报告打印总/平均/最慢/中断耗时；check-ledger 校验 elapsedSec 若出现必须为非负数或 null（墙钟跨度，含等待/空闲，不是纯执行时间）。
+- **测试**：review-skill 新增 team-coding(9项)/divide v7.28 断言；team-usage 夹具加 childCreatedAt/time 并断言 elapsedSec/timing；check-ledger 接受 elapsedSec 数值/null；plugin /tokens team 仍通过。
+
+### 验证
+- `npm test --silent` → **131/131 pass**；`npm run check:upstream --silent` → OK exit 0、0 WARN；`git diff --check` → exit 0；HEAD=origin/main=2fb9b33（用户自行提交的 v7.27；本轮 v7.27/v7.28 本地改动未提交、未推送）。
+- 真实 6ab378f3（当前已增长到 14 子代理）team-usage 运行成功：lead 24M、hunter 9 sessions 3.0M、verifier 4 639k，elapsedSec/timing 正常输出（slowest hunter-b 3197.1s，含等待/续用墙钟）。
+- 未重启 DSH、未改 profile/运行副本/配置。
+- **未验证/待新会话确认**：`team-coding` 是否在真实改代码任务中被模型按触发判据选中并执行；brief/replacement 判据是否降低无效替换；elapsedSec 墙钟可能包含等待/空闲。
+
+## 2026-12-19 v7.29（全量审查降本、fix-verify/diff review、去冗余技能加载与时间账过滤）
+
+### 依据
+- 用户对 v7.28 审查与随后修复表示“还是太贵了”“查的时候成本也太高了”。该轮全量审查为 52 步、团队 8.48M tokens（lead 4.8M + hunters 3.5M），hunter-c 28 步 / 约 49k 输出 / 2.16M；hunter-b 的 elapsedSec 被 06:23:45 的 plugin:* 事件从 340.5 s 污染成 673.9 s；早期 7.35M 的 team-usage 快照比最终 8.48M 少 1.13M。
+
+### 变更
+- **全量审查总预算（SKILL.md + references/divide.md）**：divide 流程主线程目标 ≤~30 步、团队合计 ≤~3M tokens；写清到预算或截止只保留已确认结果、报告未覆盖，禁止为“多查一点”继续 wait/补 hunter。
+- **hunter 硬预算收紧**：warn_at=spawn+120 s、stop_at=spawn+150 s（仍最多约 30 s grace），目标 ≤~4 assistant steps / ≤~8k output；替换 hunter 各自获得新的 120 s 时钟。`wait_agent` 单次 timeout ≤120000 ms；任何 wait 错误/超时都不是完成，必须按记录的 spawn 重算 120/150 s 检查点、不得重置；到 stop_at 立即 `interrupt_agent`，不得跨过 150 s 继续等。
+- **fix-verify / diff review**：`SKILL.md` 新增修复复核模式——用 `git diff`/`git status` 或备份/哈希比对列变更文件与 hunk，`files_requested` 与 triage 只含变更文件（必要直接调用方作为只读上下文），默认单 Agent fast path，不派 3 个 hunter、不重读约 20 个未变文件；只有 diff 很大或跨独立模块才走 divide；修复轮之后默认只审变更 hunk，除非用户明确要求全树重审。
+- **去冗余技能加载**：SKILL 明写纯只读 code-review 不加载 `stm32-workflow`，嵌入式检查用 `references/embedded.md`（避免多带约 23k 字符）；同步 `references/divide.md`、ledger/report 的最终 team-usage 收集顺序（在 `check-ledger.mjs` + `verify-quotes.mjs` 门禁后作为最后一次工具调用，最终快照用于报告与 ledger `team_usage`）。
+- **子代理时间账修正**：`team-usage.js` 的 `elapsedSec` 只取执行事件（`assistant/message`、`step/end`、`turn/end`）的最后时间，忽略 `plugin:*` 等宿主簿记事件；新增回归测试覆盖回合结束后迟到的 plugin 事件。
+- **测试与文档**：review-skill 更新为 120/150 s、4 步/8k、wait≤120000 ms 等新阈值，新增全量预算、diff 模式、禁用 `stm32-workflow`、最终 team-usage 顺序断言；team-usage 新增 plugin 过滤断言；README、CHANGELOG、VERIFICATION、MAINTENANCE 同步 v7.29；新增 `.gitattributes` 为既有 CRLF 的 `docs/CHANGELOG.md` 设置 `whitespace=cr-at-eol`（保留最小 diff，`git diff --check` 通过）。
+
+### 验证
+- `npm test --silent` → **133/133 pass**（v7.28 基线 131 + review-skill v7.29 1 + team-usage plugin 过滤 1）。
+- `npm run check:upstream --silent` → `upstream contract: OK ...` exit 0、**0 WARN**；`git diff --check` → exit 0（仓库既有 `docs/CHANGELOG.md` 使用 CRLF；新增 `.gitattributes` 仅对该文件设置 `whitespace=cr-at-eol`，保留最小 diff 并避免 CR 尾随误报）。
+- 真实会话 team-usage 复验：过滤后 hunter-a 340.4 s、hunter-b 340.5 s（过滤前 1079.1 s，恢复原 340.5 s）、hunter-c 250 s、verifier-1 66.3 s；timing total 997.2 s、average 249.3 s、slowest hunter-b 340.5 s。
+- 未提交、未推送/同步 GitHub、未调用 GitHub API；未改 dsh-deep-ptc-mode/profile/运行副本/DSH 配置，未重启 DSH；未改固件工程、既有会话或台账。
+
+### 未验证/待新会话确认
+- 总预算、diff 模式路由、禁加载 `stm32-workflow`、最终 team-usage 顺序仍属技能文本约定；是否在真实 Coding 新会话中遵守，需用户更新并重启后重跑验证。
+- team-usage 只修正 elapsedSec 的计数口径；当前会话结果因后续续用已增长到约 10.1M，8.48M 是任务依据中的原全量审查快照，两者不混作同一次截止数字。
+
+## 2026-12-19 v7.30（执行加固：catalog 禁加载、阶段预算门、修复后收口）
+
+### 依据
+- 复盘 session-e8bfaaea-bac1-4530-bbc1-f1e93249b882 的 v7.29 实测：审查回合 46 步 / 5.57M（仍高于 30 步 / 3M，但比 v7.28 的 52 步 / 8.48M 下降 11.5% / 34.3%）；修复回合又 28 步 / 4.99M，最终 74 步 / 10.56M。5.4M 只是审查结束时快照。
+- 该轮 review 阶段加载 stm32-workflow 两次、code-review 两次（seq 25 结果被 prune 后重载）；seq 556 才首次 team-usage，已 4.8M；6 个 hunter 无一同时满足 ≤4 步 / ≤8k / ≤150 s；修复回合未再收口 team-usage，也没走 code-review fix-verify。
+- 用户补充“后面烧录要用到stm32”：保留 stm32-workflow 的完整能力及烧录/构建触发，不删除、不禁用、不缩小范围；仅让 code-review 的目录描述在加载前说明纯只读审查不加载它。
+
+### 变更
+- **catalog 层禁加载**：code-review frontmatter description 明写 For pure read-only reviews do NOT load stm32-workflow; use references/embedded.md for STM32 checks (keep stm32-workflow for build/flash), load this skill alone first. 加载前即可见；stm32-workflow 本身未改。
+- **prune 不重载**：Loading discipline 增加“If a loaded skill/reference was pruned, do not reload it: use the compact checklist you already wrote”，并把 references 列表收敛为按需路径。
+- **阶段预算门 + CLI**：team-usage.js 新增 `reviewBudgetGate(usage)` 与 `--gate`：`lead.calls >= 30` 或 `team.totalTokens >= 3000000` → STOP / exit 3，缺字段 fail-safe STOP；只有两项均未过线才 CONTINUE。divide.md 要求第一波 hunter 返回后、任何 verifier/replacement 批次前运行 `team-usage.js --session <id> --gate`（或 `--workspace . --recent 360 --gate`）；STOP 后不再 spawn/wait，只保留已 CONFIRMED 的结果并报告未覆盖。
+- **修复回合收口**：`skills/team-coding/SKILL.md` 增 v7.30: close the edit round——最终快照必须从最后一次编辑与验证之后重新收集、不得复用旧快照；修复后走 code-review 的 fix-verify / diff review 只审变更 hunk，成功编译/测试不等于 review。code-review Stage 3 也写明后续编辑回合会使旧 snapshot 失效（5.4M vs 10.56M）。
+- **测试与文档**：review-skill 增 catalog 描述/prune/gate/收口断言；team-usage 增 gate 边界（29/30、2,999,999/3,000,000、缺字段）与 `--gate` CLI 退出码 0/3 测试；README、CHANGELOG、VERIFICATION、MAINTENANCE 更新。
+
+### 验证
+- `npm test --silent` → **136/136 pass**（v7.29 133 + review-skill v7.30 1 + team-usage gate 边界/CLI 2）。
+- `npm run check:upstream --silent` → OK exit 0、**0 WARN**；`git diff --check` → exit 0。
+- 真实 session-e8bfaaea 的 `team-usage.js --session ... --gate` → decision STOP、leadSteps 74、teamTokens 10564610、两条 reasons、exit code 3；测试夹具 CONTINUE exit 0。
+- 未提交、未推送/同步 GitHub、未调用 GitHub API；未改 stm32-workflow/profile/运行副本/DSH 配置，未重启 DSH；未改固件工程、既有会话或台账。
+
+### 未验证/待新会话确认
+- catalog description 是否真的阻止模型在加载前选择 stm32-workflow、模型是否在正确阶段调用 `--gate`、修复后是否自动走 diff 复核，均需新会话实测。
+- 阶段门仍是模型须主动执行的技能约定；CLI 只提供可机读 STOP/exit 3，宿主没有自动在 30 步时强制拦截。
+
+## 2026-12-19 v7.31（宿主执行前预算硬拦截 + prune 防重载 runtime context）
+
+### 依据
+- 复盘 session-680d37c4（v7.30 实测）：虽然 review 中不再加载 stm32-workflow，但 `--gate` 在所有 147 个 dispatch 中 0 次调用；review 54 步 / 6.44M（比 v7.29 46 步 / 5.57M 更贵），含修复回合总 74 步 / 11.00M。首次 verifier 在 assistant step 45 才发起，而 hunter 首波在 step 19 —— 30 步硬门本可挡住主要后续花费。
+- `code-review` 仍被加载 3 次（seq19/32/42）；seq23/35 各 prune 12,487 tokens 后重新加载。v7.30 的 prune 文字提醒仍靠模型自觉，未生效。
+
+### 变更
+- **focus.js 执行前预算 guard（v7.31）**：通过 `session/event` 跟踪当前 turn 是否加载过 code-review、assistant/message 步数（turn/start 重置）；加载 review 时保存 `collectTeamUsage` 的团队总数基线，之后在 `ctx.tools.guard` 执行前检查 30 步 / 3M 增量。达到阈值时 `subagent`、`subagent_fork`、`wait_agent` 返回明确 `Coding review budget STOP (v7.31)` 拒绝，`interrupt_agent` 及收尾工具仍放行。团队 usage 不可得时仍按 30 步硬拦；非 review turn 不拦。
+- **prune 防重载 context**：review 活跃期收到 `compaction/prune` 后，`coding:review-prune-notice` systemPrompt.context 在下一次请求注入短提示“不要重载 skill/reference，使用已有 compact checklist/ledger”；下一条 assistant/message 后清除，只提示一次。
+- **测试**：focus.test 更新 guard/listener 数量断言，新增边界（review 前不拦、29/30 步、2,999,999/3,000,000 tokens、缺 usage 仍按步数拦、subagent/subagent_fork/wait 被拒而 interrupt 放行、prune 提示一次即清）；`npm test` 139/139。
+
+### 验证
+- `npm test --silent` → **139/139 pass**（v7.30 136 + focus v7.31 3）。
+- `npm run check:upstream --silent` → OK exit 0、**0 WARN**；`git diff --check` → exit 0。
+- 历史回放（focus.apply + 实际事件流，未调用模型）：允许 7 个 step≤24 调用（hunter×3、wait×4）；拒绝 4 个 step45–47 调用（seq503/505 verifier ×2、seq513/523 wait ×2）；interrupt_agent 未被拦。
+- 未提交、未推送/同步 GitHub、未调用 GitHub API；未改 stm32-workflow/profile/运行副本/DSH 配置，未重启 DSH；未改固件工程、既有会话或台账。
+
+### 未验证/待新会话确认
+- guard 尚未在真实活跃 Coding 会话中运行（需重启/加载更新后的插件）；上文“历史回放”是事件计数推演，不是新模型实测。
+- 团队 token 增量依赖 `session.id` 和本地 team-usage 文件读取；读取失败时回退为仅按 30 步拦截（warnOnce 记录）。
+
+## 2026-12-19 v7.32–v7.34（提速降本、编码强化、长任务连续性）
+
+### 依据
+- 复盘 session-9cefb4b7：单 Agent 全树审查仅 18 步 / 1.27M（较基线 8.48M/52 步 −85%），未加载 stm32-workflow、无重复加载；但跳过了 triage/ledger/verify-quotes 与报告强制章节。结论：降本不能以绕过机械门禁为代价；且缺少贯穿长任务的工作状态/交接机制。
+
+### 变更
+- **v7.32 工作状态（work-state.js + codingWorkState 投影）**：纯 fold、JSON-safe、可压缩恢复（checkpoint+suffix=full replay）。机械信号（文件读取/重复读取/停滞/阶段）从事件自动折叠；语义字段（goal/constraints/facts/hypotheses/counterexamples/todos/handoff）由模型发出的 ```work-state``` 标记块提供。index.js 注册投影 + 宿主级 `coding:work-state` context（按 active 门控，非编码会话不注入）。编辑被引用文件→对应 fact 标 STALE；重复读未变更文件计数；停滞≥4 步提示换方法。
+- **v7.32 审查→实现交接（references/handoff.md）**：审查后输出紧凑 handoff（summary/findings/files/locations/invariants/checks/risks），实现从 handoff 定位，重读将改源码+直接调用方，不重读全部未变文件。
+- **v7.32 路由（G3）**：新增 `single` 路由——大审查单 Agent + 完整机械门禁（triage/coverage/findings/guards/quote），无子代理；check-ledger 接受 single（任意规模），fast 仍限小范围，divide 保留给独立模块/高风险跨模块。SKILL 路由改为单 Agent 默认、按风险/独立性选 divide。修复“便宜=跳过门禁”。
+- **v7.33 code-implement 技能**：7 阶段（理解/定位/设计/实现/验证/diff 复核/交付），根因、接口与全部调用方、状态机前后迁移、复现用例、复用构建入口、真实 diff 复核、修后重收 team-usage；单 Agent 默认，team-coding 仅用于≥2 独立写范围。
+- **v7.34 增量用量**：team-usage.js 增 `collectTeamUsageCached`（短 TTL 缓存，默认 1.5s），focus guard 默认改用缓存采集，避免每次 subagent/wait 都解压全量日志；ttl=0 强制新鲜。
+- **v7.34 分阶段输出预算**：`phaseOutputTarget(phase)` 给出阶段输出目标（search/read 1k、implement/verify 4k、review 8k、design/analyze 16k），作为指引注入 work-state 渲染；硬上限仍 32768，保留复杂任务长思考空间，不做硬截断。
+- **v7.34 固定评测（test/coding-eval.test.mjs）**：6 个确定性离线场景——长任务跨 turn/压缩保留目标与约束、编辑失效、交接携带、20 文件 single 路由过门禁、预算边界与 fail-safe、重复读取检测。
+
+### 验证
+- `npm test --silent` → **161/161 pass**（新增 work-state 11、coding-eval 6、code-implement 1、cache 1、phase 1、single 路由 1，及 plugin/check-ledger/review-skill 同步）。
+- `npm run check:upstream --silent` → OK exit 0、0 WARN；`git diff --check` → exit 0。
+- 未提交/推送/同步 GitHub、未调用 GitHub API；未改 stm32-workflow/profile/运行副本/DSH 配置，未重启 DSH；未改固件工程、既有会话或台账。
+
+### 未验证/待新会话确认
+- 20 文件审查 ≤25 步/≤2M、常规修改 ≤15 步/≤1M 为**实测目标**，需固定模型/推理档/源码快照的真实新会话对照；本轮只有离线确定性测试，未做真实模型重跑。
+- work-state 语义字段依赖模型主动发出标记块；机械信号自动，但 goal/constraints/facts 的质量取决于模型遵守技能指引。
+- 缓存 TTL 内团队总数可能略滞后（预算门为粗粒度，可接受）；超大日志下同步读取延迟仍未实测。
+
+## 2026-12-19 v7.35（work-state 真注入、范围重复读、single 预算门、收口与先快照）
+
+### 依据
+- 复盘 session-556c4af9：single 路由 + triage/ledger/verify-quotes 跑通、P2-1 与修复成立；但 work-state 语义 updates=0、模型从未读 work-state.md/handoff.md、context 未出现在日志；duplicateReads=13 是 main.c 分块读误报；single 53 步/5.74M 无预算刹车；team-usage 0 次、无 fix-verify、修改前备份失败。
+
+### 变更
+- **work-state 注入修复**：`index.js` inject 增加 `systemPrompt` 并优先用 `ctx.systemPrompt`（原 `ctx.get('systemPrompt')` 在宿主层取不到，context 未注册）。`work-state.js` 在 PTC skill dispatch 下也设置 phase=review/implement（之前 phase 停留 idle）。
+- **work-state 语法内联**：SKILL 内嵌 ```work-state``` JSON 示例（goal/phase/constraints/facts/todos），不再只指向 reference；仍保留 work-state.md/handoff.md 指针。
+- **duplicateReads 行范围检测**：recordRead 记录 `{start,end}`（由 offset/limit），按范围重叠判重复；不相交分块读不算重复；文件被写后旧范围失效。
+- **single 25 步/2M 预算门**：`SINGLE_REVIEW_BUDGET={leadSteps:25,teamTokens:2000000}`；focus 跟踪本轮 lead tokens；达阈值时 `coding:single-review-budget` context 强提示收口，并拒绝 `read/grep/glob/read_image`，`write/pwsh/interrupt_agent` 仍允许。
+- **收口**：SKILL/report 的 team token line 由 “mandatory for divide” 扩为 “divide and single”，single 也要最终 team-usage（lead-only）且修后重收；code-implement 明确修后走 code-review fix-verify / diff review path；并新增“先快照后改”硬规则：备份失败就手工先拷贝，不能改完改名 post-*。
+
+### 验证
+- `npm test --silent` → **168/168 pass**（v7.34 161 + work-state 2 + focus 2 + review-skill 1 + plugin 2）。
+- `npm run check:upstream --silent` → OK exit 0、0 WARN；`git diff --check` → exit 0。
+- 新增：range-aware duplicate 测试、PTC phase 测试、work-state active context 渲染测试、inject systemPrompt 断言、single 25/2M 门与 context/放行测试。
+- 未提交/推送/同步 GitHub、未调用 GitHub API；未改 stm32-workflow/profile/运行副本/DSH 配置，未重启 DSH；未改固件工程、既有会话或台账。
+
+### 未验证
+- 仍为离线确定性测试；需新会话实测确认 systemPrompt 注入后 work-state context 真出现在提示里、single 预算门实际收敛、模型按内联语法发 marker。
+
+## 2026-12-19 v7.36（宿主强制收口 + 25+3 步收尾豁免）
+
+### 依据
+- 复盘 session-a5a9f675：v7.35 生效——work-state 注入+4 次 marker、single 25 步门 real STOP、dup 范围判定、先快照后改；成本 38 步/3.86M（v7.34 64 步/8.12M，−53%）。
+- 仍缺：team-usage 0 次、修复回合未走 code-review fix-verify；25 步门后仍用 5 步跑 ledger/quote/报告。
+
+### 变更
+- **team-usage 收口强制**：focus 以 session/event 的实际 pwsh 命令（node ... team-usage）记录 collected；reviewActive 轮在 `turn/end` 未采集则置 teamUsagePending，下一请求的 `coding:team-usage-required` context 强制提示“先跑 team-usage 并报 team-tokens 行”；一旦调用即清。
+- **修复回合 fix-verify 强制**：跟踪 write/edit/apply_patch 的 edited; turn/end 后置 fixVerifyPending，`coding:fix-verify-required` context 要求用 code-review fix-verify / diff review 审变更 hunk 并重收 team-usage；加载 code-review skill 后清。
+- **25+3 收尾预算**：SINGLE_REVIEW_BUDGET 增 `wrapUpSteps:3`；25 步/2M 达阈值后 exploration 工具立即拒绝，`write/pwsh` 仍可用于 ledger/check-ledger/verify-quotes/team-usage/报告（3 步豁免）；超过 25+3（例如第 29 步）后除 interrupt_agent 外全部 guard 拒绝，迫使输出最终报告。context 显示剩余/耗尽。
+- 测试：旧 v7.31 30 步断言改为 v7.36 25+3 边界；新增缺 team-usage→pending→调用清、编辑→fix-verify 提示→加载 code-review 清两条。
+
+### 验证
+- `npm test --silent` → **170/170 pass**（v7.35 168 + focus 2 新增；v7.31 测试改写不计新增）。
+- `npm run check:upstream --silent` → OK exit 0、0 WARN；`git diff --check` → exit 0。
+- 未提交/推送/同步 GitHub、未调用 GitHub API；未改 stm32-workflow/profile/运行副本/DSH 配置，未重启 DSH；未改固件工程、既有会话或台账。
+
+### 未验证
+- 需新会话实测：缺 team-usage 的下一请求 context 是否被模型照做；fix-verify pending 是否促成加载 code-review；25+3 是否既能收口又不截断必要 gate。
+
+## 2026-12-19 v7.37（reasoning marker、机械门禁强制、fix-verify 即时、team-tokens 行）
+
+### 依据
+- 复盘 session-e07d792e：v7.36 的 25 步预算 context 与 team-usage 强制提示生效（26步收尾；seq333/521 采集）；但 work-state 3 个 marker 都在 reasoning 块→updates=0；triage/check-ledger/verify-quotes 0 次；fix-verify 提示等到 turn/end 后无下一请求所以没出现；team-usage 被调用但报告未写 team-tokens 行。
+
+### 变更
+- **work-state 解析 reasoning 回退**：可见 text 的 marker 优先；没有时解析 `reasoning` 块（仅类型 reasoning、text 的块）。修复模型把 marker 写在思考里导致语义为 0。
+- **机械门禁宿主追踪**：focus state 增加 gateTriage/gateLedger/gateQuotes/gatesPending；从 pwsh 命令识别 triage.mjs、check-ledger.mjs、verify-quotes.mjs。reviewActive turn 的 turn/end 若缺任一 gate → gatesPending，下一请求 `coding:review-gates-required` 列出缺失项；全部命令观察到后清。turn/start 仅在无 pending 时重置 gates。
+- **fix-verify 即时**：不再只等 turn/end；第一次 source edit（write/edit/apply_patch，忽略 .review-scratch 台账/脚本写入）即置 fixVerifyPending，下一次请求即出现 `coding:fix-verify-required`；加载 code-review skill 后清。
+- **team-tokens 行强制**：检测到 team-usage 命令后置 `teamTokensReportPending`，新增 `coding:team-tokens-line-required` context；当前 assistant 可见文本包含 `team tokens` 后清。
+- 测试：work-state reasoning fallback +1；focus 增 3 个（门禁缺失/补齐→清、edit 即时 fix-verify/scratch 不触发、team-tokens 行 pending→清）。
+
+### 验证
+- `npm test --silent` → **174/174 pass**（v7.36 170 + work-state 1 + focus 3）。
+- `npm run check:upstream --silent` → OK exit 0、0 WARN；`git diff --check` → exit 0。
+- 未提交/推送/同步 GitHub、未调用 GitHub API；未改 stm32-workflow/profile/运行副本/DSH 配置，未重启 DSH；未改固件工程、既有会话或台账。
+
+### 未验证
+- 需新会话实测：reasoning marker 回退是否让 work-state 语义生效、门禁缺失 context 是否补齐、edit 即时 fix-verify 是否被遵守、team-tokens 行是否真正写入报告。
+
+## 2026-12-19 v7.38（run_code 检测、implement 预算门、证据化 fix-verify 与门禁、收尾兜底）
+
+### 依据
+- 复查 v7.37 实现与最近三轮真实会话后的 5 项缺口：门禁/用量检测只认 pwsh.command；修复回合无预算门（上一轮 21 步/3.97M）；仅加载 code-review 即算 fix-verify 完成；门禁只看调用不看结果；pending 只等下一次请求，会话结束即失效。
+
+### 变更
+- **run_code 检测**：新增 `scriptTextOf` / `isScriptTool`（pwsh、run_code、bash、shell；args 为字符串时直接扫原文），triage/check-ledger/verify-quotes/team-usage 与 diff 证据都从脚本文本识别。
+- **implement 预算门**：`IMPLEMENT_BUDGET={leadSteps:15,teamTokens:1500000,wrapUpSteps:3}`；`codingSkillOf` 识别 code-review/code-implement/team-coding，implement 回合用独立预算；新增 `coding:implement-budget`(order130) context；guard 按回合类型选预算。
+- **fix-verify 需真实证据**：加载 code-review 不再清除义务；`isDiffReviewCall`（git diff / diff --no-index / verify-quotes.mjs / check-ledger.mjs）在编辑之后出现才算证据；新的 source edit 重新置位。
+- **门禁看结果**：记录 check-ledger/verify-quotes 命令的 eventSeq，随后 `tool/result` 文本出现 `ledger: OK` / `summary: N pass, 0 fail` 才置 passed；`ledger: FAIL` 或有 fail 不算；triage 仍以调用为准。
+- **收尾兜底**：预算门触发且义务未完成时，guard 同时拒绝 subagent/subagent_fork/wait_agent；宽限耗尽后的拒绝消息列出未完成义务，要求最终报告写明。
+- 测试：3 条 v7.36/v7.37 断言按新语义改写，新增 4 条（run_code 识别、implement 15/1.5M + 3 步宽限、收尾兜底、门禁需通过输出）。
+
+### 验证
+- `npm test --silent` → **177/177 pass**（v7.37 174 + focus 净增 3）。
+- `npm run check:upstream --silent` → OK exit 0、0 WARN；`git diff --check` → exit 0。
+- 未提交/推送/同步 GitHub、未调用 GitHub API；未改 stm32-workflow/profile/运行副本/DSH 配置，未重启 DSH；未改固件工程、既有会话或台账。
+
+### 未验证/限制
+- 全部为离线单测；需新会话实测模型是否按新约束补齐。
+- tool guard 无法阻止一个回合结束：收尾兜底的实际效果是限制收尾窗口内的可用工具并要求披露未完成义务，而不是强制续跑。
+- 门禁结果判定依赖 `tool/result` 文本；若在命令之后读取脚本源码，其文本也可能包含 `ledger: OK` 字样而误判（已用 eventSeq 要求结果晚于命令）。
+
+## 2026-12-19 v7.39（修 v7.38 的 4 个假通过缺口）
+
+### 依据
+- 只读复查 v7.38 实现发现 4 个误判路径（均无测试覆盖）：apply_patch 补丁正文被当作 diff 复核证据；读到 check-ledger 源码即判定门禁通过；仅提及脚本名即算执行；`isCodeReviewSkillEvent` 成为死代码。
+- 先写 3 条回归测试确认其在修复前失败（29 pass / 3 fail），再改实现使其通过。
+
+### 变更
+- **diff 证据限定脚本工具**：`isDiffReviewCall` 先要求 `isScriptTool`；`git diff` / `diff --no-index` 的边界不含引号（`-Pattern 'git diff'` 不再命中）；verify-quotes/check-ledger 作为证据时要求调用形状。apply_patch 正文不再可能清除 fix-verify。
+- **门禁通过判定收紧**：`ledger: OK` 改为 `ledger: OK (findings <数字>`，脚本源码里的 `ledger: OK (findings ${...})` 不再命中；verify-quotes 仍要求 `summary: N pass, 0 fail`。
+- **调用形状统一**：新增 `INVOCATION_HEAD` + `invokesScript(text, name)`，要求 `node`/`npx` + 脚本路径（边界允许引号/反引号，run_code 代码串仍可识别）。triage/check-ledger/verify-quotes/team-usage 全部改用它；`Get-Content`/`Select-String`/注释提及不再算执行，`npx team-usage.js` 现在能识别。
+- **删除死代码**：`isCodeReviewSkillEvent`（已被 `codingSkillOf` 取代）移除，全仓 0 引用。
+
+### 验证
+- 3 条新回归测试：修复前 3 fail，修复后全绿；`npm test --silent` → **180/180 pass**（v7.38 177 + 3）。
+- `npm run check:upstream --silent` → OK exit 0、0 WARN；`git diff --check` → exit 0。
+- 未提交/推送/同步 GitHub、未调用 GitHub API；未改 stm32-workflow/profile/运行副本/DSH 配置，未重启 DSH；未改固件工程、既有会话或台账。
+
+### 未验证/限制
+- 仍为离线单测；需新会话实测。
+- 调用形状基于 `node`/`npx` 前缀；`pnpm exec`、绝对路径 node 变体等写法未覆盖（`node.exe` 已覆盖）。
+- run_code 原始 code 串中的 `git diff`（引号边界）不再作为证据，依赖内层 pwsh dispatch 识别。
+
+## 2026-12-19 v7.40（适配宿主会话读取工具）
+
+### 依据
+- 复盘 session-3c437c5d：用户让模型读取另一会话，模型拿不到 sessions_list/read/search（在 LEGACY_DENY_TOOLS，不在 ALLOW_TOOLS），只能 glob 定位 `.dsh\sessions`、`node -e` 解压 7 MB zstd 到工作区 `.scratch/`、自写解析脚本再清理（15 步 / 291,994 tokens）。
+
+### 变更
+- **tool-policy.js**：`sessions_list`、`sessions_read`、`sessions_search` 从 LEGACY_DENY_TOOLS 移到 ALLOW_TOOLS（字母序，位于 `send_message` 之后）；`session_send_message`（向另一会话写消息）仍留在拒绝列表。ALLOW_TOOLS 26→29，LEGACY_DENY_TOOLS 69→66。
+- **focus.test**：legacy deny 断言列表移除 `sessions_read`；`ALLOW_TOOLS.length` 26→29；新增断言——三者在 ALLOW_TOOLS 且不在 LEGACY_DENY_TOOLS、`session_send_message` 仍被拒。
+- **未改** `test/fixtures/upstream/surface.json` 与 `compatibility.json`：三者不在 knownOfficialTools(61) / officialToolsByHandling / knownLegacyLeaks(3) / knownResidualVisibleTools(0) / observedVisibleTools(28) / expectedVisibleToolsWindows(25) 中，因此不触发契约漂移。
+
+### 验证
+- `npm test --silent` 全量通过；`npm run check:upstream --silent` → **OK**（allow 29、hidden 1、expected visible (win) 25、0 WARN）。
+- `git diff --check` → exit 0。
+- 未提交/推送/同步 GitHub、未调用 GitHub API；未改 profile/DSH 配置、运行副本、固件工程；未重启 DSH。
+
+### 未验证/限制
+- 需新会话实测：Coding 预设的 PTC 绑定里三工具是否真的可见并被模型使用（本次只验证策略与契约）。
+- 三者不属于已记录的 observed surface，契约不会校验它们的可见性；若宿主未来不再提供，只能靠实际会话发现。
+- 本次不包含 `.scratch` 临时目录识别（另议）。

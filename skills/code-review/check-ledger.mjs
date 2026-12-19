@@ -10,7 +10,7 @@ import { pathToFileURL } from 'node:url'
 const HEADER_RE = /^A=(\d+) B=(\d+) C=(\d+)$/
 const DISPOSITION_RE = /^(checked-no-issue|finding:([A-Z][0-9]*-[0-9]+))$/
 const FINDING_ID_RE = /^[A-Z][0-9]*-[0-9]+$/
-const ROUTES = new Set(['fast', 'divide', 'fallback'])
+const ROUTES = new Set(['fast', 'single', 'divide', 'fallback'])
 const VERDICTS = new Set(['CONFIRMED', 'REFUTED', 'UNVERIFIED'])
 const COVERAGE = new Set(['complete', 'partial', 'unread'])
 const isNonNegInt = (v) => Number.isInteger(v) && v >= 0
@@ -114,7 +114,7 @@ export function checkLedger(data) {
 
   // ---- Route / scope / hunter+verifier records (v7.17) -------------------
   const route = obj.route
-  if (!ROUTES.has(route)) err('route must be "fast", "divide" or "fallback"')
+  if (!ROUTES.has(route)) err('route must be "fast", "single", "divide" or "fallback"')
   const scope = {}
   for (const key of ['files_scanned', 'files_requested', 'files_read', 'modules']) {
     const v = obj[key]
@@ -343,15 +343,79 @@ export function checkLedger(data) {
     }
   }
 
+  // ---- Team token accounting (v7.27, optional but mechanically checked) -------
+  // team_usage is produced by team-usage.js (lead + every subagent session). The gate
+  // only checks internal arithmetic and coverage of spawned subagents; it never
+  // invents numbers.
+  if (obj.team_usage !== undefined) {
+    const p0 = 'team_usage'
+    const tu = obj.team_usage
+    if (!tu || typeof tu !== 'object' || Array.isArray(tu)) err(`${p0} must be an object {lead, subagents, totals, totalTokens, interruptedTokens} produced by team-usage.js`)
+    else {
+      const readBuckets = (o, p) => {
+        const out = {}
+        let ok = true
+        for (const b of ['inputTokens', 'outputTokens', 'cacheReadTokens', 'cacheWriteTokens']) {
+          if (!isNonNegInt(o[b])) { err(`${p}.${b} must be a non-negative integer`); ok = false; out[b] = 0 } else out[b] = o[b]
+        }
+        return ok ? out : null
+      }
+      const lead = tu.lead && typeof tu.lead === 'object' ? readBuckets(tu.lead, `${p0}.lead`) : (err(`${p0}.lead is required (parent session buckets)`), null)
+      const subs = Array.isArray(tu.subagents) ? tu.subagents : (err(`${p0}.subagents must be an array (one entry per child session)`), [])
+      const subStates = []
+      const tuNames = new Set()
+      subs.forEach((s, i) => {
+        const p = `${p0}.subagents[${i}]`
+        if (!s || typeof s !== 'object' || Array.isArray(s)) { err(`${p} must be an object`); return }
+        if (typeof s.name !== 'string' || !s.name.trim()) err(`${p}.name is required`)
+        else if (tuNames.has(s.name)) err(`${p}.name duplicate: ${s.name}`)
+        else tuNames.add(s.name)
+        if (s.elapsedSec !== undefined && s.elapsedSec !== null && !(typeof s.elapsedSec === 'number' && Number.isFinite(s.elapsedSec) && s.elapsedSec >= 0)) err(`${p}.elapsedSec must be a non-negative number of seconds (or null when the child log is unavailable)`)
+        const b = readBuckets(s, p)
+        if (b) subStates.push({ name: String(s.name || ''), interrupted: s.interrupted === true, b })
+      })
+      if (!tu.totals || typeof tu.totals !== 'object') err(`${p0}.totals is required`)
+      else if (lead) {
+        for (const b of ['inputTokens', 'outputTokens', 'cacheReadTokens', 'cacheWriteTokens']) {
+          const childSum = subStates.reduce((a, s) => a + s.b[b], 0)
+          if (!isNonNegInt(tu.totals[b])) err(`${p0}.totals.${b} must be a non-negative integer`)
+          else if (tu.totals[b] !== lead[b] + childSum) err(`${p0}.totals.${b} (${tu.totals[b]}) must equal lead (${lead[b]}) + sum of subagents (${childSum})`)
+        }
+      }
+      const totalsSum = ['inputTokens', 'outputTokens', 'cacheReadTokens', 'cacheWriteTokens'].reduce((a, b) => a + (tu.totals && isNonNegInt(tu.totals[b]) ? tu.totals[b] : 0), 0)
+      if (!isNonNegInt(tu.totalTokens)) err(`${p0}.totalTokens is required and must be a non-negative integer`)
+      else if (tu.totalTokens !== totalsSum) err(`${p0}.totalTokens (${tu.totalTokens}) must equal the sum of totals buckets (${totalsSum})`)
+      const waste = subStates.filter(s => s.interrupted).reduce((a, s) => a + s.b.inputTokens + s.b.outputTokens + s.b.cacheReadTokens + s.b.cacheWriteTokens, 0)
+      if (!isNonNegInt(tu.interruptedTokens)) err(`${p0}.interruptedTokens is required and must be a non-negative integer`)
+      else if (tu.interruptedTokens !== waste) err(`${p0}.interruptedTokens (${tu.interruptedTokens}) must equal the sum of interrupted subagent tokens (${waste})`)
+      if (route === 'divide') {
+        const spawned = new Set()
+        for (const h of hunters || []) if (h && typeof h === 'object' && typeof h.name === 'string' && h.name.trim()) spawned.add(h.name.trim())
+        for (const v of verifiers || []) if (v && typeof v.verifier === 'string' && v.verifier.trim()) spawned.add(v.verifier.trim())
+        const missingNames = new Set((Array.isArray(tu.missing) ? tu.missing : []).map(m => (m && typeof m.name === 'string' ? m.name.trim() : '')))
+        for (const n of spawned) {
+          if (!tuNames.has(n) && !missingNames.has(n)) err(`${p0}: spawned subagent "${n}" is absent from team_usage.subagents and team_usage.missing; run team-usage.js or list it in missing with a reason`)
+        }
+      }
+    }
+  }
+
   const scopeReady = ['files_scanned', 'files_requested', 'files_read', 'modules'].every(k => scope[k] !== undefined)
   if (ROUTES.has(route) && scopeReady && hunters && verifiers) {
     const maxFiles = Math.max(scope.files_scanned, scope.files_requested, scope.files_read)
     const needsDivide = maxFiles >= 12 || scope.modules >= 6 || (maxFiles >= 9 && scope.modules > 1)
     const rule = `files: scanned ${scope.files_scanned}, requested ${scope.files_requested}, read ${scope.files_read}; modules ${scope.modules}`
     if (route === 'fast') {
-      if (needsDivide) err(`route "fast" is NOT allowed for this scope: ${rule}. >=12 files or >=6 modules (or 9-11 files with >1 module) MUST use route "divide"; use "fallback" with fallback_reason only when subagent capability is unavailable`)
+      if (needsDivide) err(`route "fast" is NOT allowed for this scope: ${rule}. >=12 files or >=6 modules (or 9-11 files with >1 module) MUST use route "single" (single-agent with full gates) or "divide"; use "fallback" with fallback_reason only when subagent capability is unavailable`)
       if (hunters.length || verifiers.length) err('route "fast" must not list hunters/verifiers (small audits stay single-agent)')
       for (const k of Object.keys(spawnedCounts)) if (spawnedCounts[k] !== 0) err(`route "fast" must have ${k}=0 (no subagents spawned)`)
+    } else if (route === 'single') {
+      // v7.32: large single-agent review. Any scope size is allowed, but the full
+      // mechanical gates (triage, per-file coverage, findings, guards, quote check)
+      // still apply above; no subagents are spawned. This is the default route for a
+      // single-agent audit of a large tree, so cheap does not mean skipping gates.
+      if (hunters.length || verifiers.length) err('route "single" must not list hunters/verifiers (a single-agent review spawns no subagents; use "divide" to delegate)')
+      for (const k of Object.keys(spawnedCounts)) if (spawnedCounts[k] !== 0) err(`route "single" must have ${k}=0 (no subagents spawned)`)
     } else if (route === 'fallback') {
       if (!needsDivide) err('route "fallback" is only for a scope that requires divide-and-verify when subagent capability is unavailable; use route "fast" for small audits')
       if (typeof obj.fallback_reason !== 'string' || !obj.fallback_reason.trim()) err('route "fallback" requires a non-empty fallback_reason (why subagent capability is unavailable)')

@@ -35,7 +35,7 @@ test('upstream contract: v7.19 repository matches rc.4 upstream + positive tool 
   assert.deepEqual(r.errors, [])
   assert.deepEqual(r.warnings, [], 'the three historical leaks must all be handled by the new policy')
   assert.equal(r.stats.knownOfficialTools, 61)
-  assert.equal(r.stats.allowTools, 26)
+  assert.equal(r.stats.allowTools, 29, 'v7.40 added the three host session-reading tools')
   assert.equal(r.stats.hiddenPerAgentTools, 1)
   assert.equal(r.stats.observedVisibleTools, 28)
   assert.equal(r.stats.expectedVisibleToolsWindows, 25)

@@ -1,0 +1,174 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { mkdtempSync, mkdirSync, writeFileSync, appendFileSync, utimesSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { spawnSync } from 'node:child_process'
+import { openSync, readFileSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
+import { collectTeamUsage, findRecentSession, reviewBudgetGate, collectTeamUsageCached, clearTeamUsageCache } from '../team-usage.js'
+
+const here = fileURLToPath(new URL('.', import.meta.url))
+const cli = join(here, '..', 'team-usage.js')
+
+function fixture() {
+  const base = mkdtempSync(join(tmpdir(), 'teamusage-'))
+  const sessionsRoot = join(base, 'sessions')          // contains workspace dirs
+  const wsDir = join(sessionsRoot, 'ws')
+  const projcacheRoot = join(base, 'projcache')
+  mkdirSync(wsDir, { recursive: true })
+  mkdirSync(projcacheRoot, { recursive: true })
+  const writeLog = (dir, events) => {
+    mkdirSync(dir, { recursive: true })
+    writeFileSync(join(dir, 'session.v4.jsonl.zstd'), events.map(e => JSON.stringify(e)).join('\n') + '\n')
+    return join(dir, 'session.v4.jsonl.zstd')
+  }
+  const parent = writeLog(join(wsDir, 'session-parent'), [
+    { type: 'session', id: 'session-parent', cwd: '/wk' },
+    { type: 'assistant/message', data: { message: { usage: { inputTokens: 10, outputTokens: 5, cacheReadTokens: 20, cacheWriteTokens: 0, reasoningTokens: 0, workbuddyCredits: 1.5 } } } },
+    { type: 'assistant/message', data: { message: { usage: { inputTokens: 2, outputTokens: 1, cacheReadTokens: 4, cacheWriteTokens: 0, workbuddyCredits: 0.5 } } } },
+    { type: 'subagent/catalog', data: { childId: 'child-h1', name: 'hunter-a', label: 'a', childCreatedAt: 1000000 } },
+    { type: 'subagent/catalog', data: { childId: 'child-v1', name: 'verifier-1', label: 'v', childCreatedAt: 1000000 } },
+    { type: 'subagent/catalog', data: { childId: 'child-m1', name: 'hunter-m', label: 'm', childCreatedAt: 1000000 } },
+    { type: 'tool/ptc-dispatch', data: { name: 'interrupt_agent', arguments: { agent: 'hunter-a' } } },
+  ])
+  writeFileSync(join(projcacheRoot, 'child-h1.json'), JSON.stringify({ version: 7, record: { rows: { codingTokens: { val: { calls: 3, inputTokens: 7, outputTokens: 3, cacheReadTokens: 9, cacheWriteTokens: 0, reasoningTokens: 0 } } } } }))
+  writeLog(join(wsDir, 'child-v1'), [
+    { type: 'session', id: 'child-v1', cwd: '/wk' },
+    { type: 'assistant/message', time: 1003000, data: { message: { usage: { inputTokens: 4, outputTokens: 2, cacheReadTokens: 6, cacheWriteTokens: 0, workbuddyCredits: 0.25 } } } },
+  ])
+  return { base, sessionsRoot, wsDir, projcacheRoot, parent }
+}
+
+test('v7.27 collectTeamUsage sums lead + children from projcache/log-fold and lists missing', () => {
+  const fx = fixture()
+  const res = collectTeamUsage({ sessionId: 'session-parent', roots: { sessionsRoot: fx.sessionsRoot, projcacheRoot: fx.projcacheRoot } })
+  assert.deepEqual(res.lead, { inputTokens: 12, outputTokens: 6, cacheReadTokens: 24, cacheWriteTokens: 0, reasoningTokens: 0, credits: 2, calls: 2 })
+  assert.equal(res.subagents.length, 2)
+  const ha = res.subagents.find(s => s.name === 'hunter-a')
+  assert.equal(ha.role, 'hunter')
+  assert.equal(ha.interrupted, true)
+  assert.equal(ha.source, 'projcache')
+  assert.equal(ha.inputTokens, 7); assert.equal(ha.outputTokens, 3); assert.equal(ha.cacheReadTokens, 9)
+  assert.equal(ha.elapsedSec, null) // hunter-a has projcache but no child log in this fixture
+  assert.equal(res.subagents.find(s => s.name === 'verifier-1').elapsedSec, 3)
+  const v1 = res.subagents.find(s => s.name === 'verifier-1')
+  assert.equal(v1.role, 'verifier')
+  assert.equal(v1.source, 'log-fold')
+  assert.equal(v1.inputTokens, 4); assert.equal(v1.credits, 0.25)
+  assert.deepEqual(res.missing.map(m => m.name), ['hunter-m'])
+  assert.equal(res.team.totals.inputTokens, 23)
+  assert.equal(res.team.totals.outputTokens, 11)
+  assert.equal(res.team.totals.cacheReadTokens, 39)
+  assert.equal(res.team.totalTokens, 73)
+  assert.equal(res.team.interruptedTokens, 19)
+  assert.equal(res.team.byRole.hunter.sessions, 1)
+  assert.equal(res.team.byRole.verifier.sessions, 1)
+  assert.equal(res.credits.childrenObserved, 1)
+  assert.equal(res.credits.complete, false)
+  assert.deepEqual(res.sources, { projcache: 1, 'log-fold': 1 })
+  assert.equal(res.timing.timed, 1)
+  assert.equal(res.timing.slowest.name, 'verifier-1')
+  assert.equal(res.timing.averageSec, 3)
+})
+
+test('v7.29 elapsedSec ignores plugin:* events after the child turn ended', () => {
+  const fx = fixture()
+  const childLog = join(fx.wsDir, 'child-v1', 'session.v4.jsonl.zstd')
+  appendFileSync(childLog, [
+    { type: 'turn/end', time: 1004000, data: { turn: 0 } },
+    { type: 'plugin:dsh-deep-ptc-mode/project', time: 2000000, data: { cards: [] } },
+  ].map(e => JSON.stringify(e)).join('\n') + '\n')
+  const res = collectTeamUsage({ sessionId: 'session-parent', roots: { sessionsRoot: fx.sessionsRoot, projcacheRoot: fx.projcacheRoot } })
+  const v1 = res.subagents.find(s => s.name === 'verifier-1')
+  assert.equal(v1.elapsedSec, 4, 'accepted turn/end at 1004000 -> 4s; late plugin ignored')
+  assert.equal(res.timing.totalSec, 4, 'a late plugin event must not change timing totals')
+  assert.equal(res.timing.averageSec, 4)
+  assert.equal(res.timing.slowest.elapsedSec, 4)
+})
+
+test('v7.27 findRecentSession picks the newest matching workspace session with subagents', () => {
+  const fx = fixture()
+  const writeLog = (dir, events) => { mkdirSync(dir, { recursive: true }); const p = join(dir, 'session.v4.jsonl.zstd'); writeFileSync(p, events.map(e => JSON.stringify(e)).join('\n') + '\n'); return p }
+  const newer = writeLog(join(fx.wsDir, 'session-newer'), [
+    { type: 'session', id: 'session-newer', cwd: '/wk' },
+    { type: 'subagent/catalog', data: { childId: 'c', name: 'hunter-x', childCreatedAt: 1 } },
+  ])
+  const nocat = writeLog(join(fx.wsDir, 'session-nocat'), [{ type: 'session', id: 'session-nocat', cwd: '/wk' }])
+  const now = Date.now() / 1000
+  utimesSync(fx.parent, new Date((now - 300) * 1000), new Date((now - 300) * 1000))
+  utimesSync(newer, new Date((now - 60) * 1000), new Date((now - 60) * 1000))
+  utimesSync(nocat, new Date(now * 1000), new Date(now * 1000))
+  const hit = findRecentSession(fx.sessionsRoot, '/wk', 120)
+  assert.equal(hit.sessionId, 'session-newer')
+  assert.equal(findRecentSession(fx.sessionsRoot, '/other', 120), null)
+})
+
+test('v7.27 team-usage CLI --json reports the fixture team via env roots', () => {
+  const fx = fixture()
+  // Sandbox-safe: no pipes; stdout goes to a temp file descriptor.
+  const outFile = join(fx.base, 'cli-out.json')
+  const fd = openSync(outFile, 'w')
+  const sp = spawnSync(process.execPath, [cli, '--session', 'session-parent', '--json'], {
+    env: { ...process.env, CODING_TOKEN_SESSIONS_ROOT: fx.sessionsRoot, CODING_TOKEN_PROJCACHE_ROOT: fx.projcacheRoot },
+    stdio: ['ignore', fd, 'ignore'],
+  })
+  assert.equal(sp.status, 0, 'CLI exit code')
+  const out = readFileSync(outFile, 'utf8')
+  const res = JSON.parse(out)
+  assert.equal(res.sessionId, 'session-parent')
+  assert.equal(res.team.totalTokens, 73)
+  assert.equal(res.subagents.length, 2)
+})
+test('v7.30 reviewBudgetGate stops at 30 lead steps or 3M team tokens and fails safe on missing data', () => {
+  const ok = reviewBudgetGate({ lead: { calls: 2 }, team: { totalTokens: 73 } })
+  assert.equal(ok.decision, 'CONTINUE')
+  assert.deepEqual(ok.limits, { leadSteps: 30, teamTokens: 3000000 })
+  assert.equal(reviewBudgetGate({ lead: { calls: 29 }, team: { totalTokens: 2999999 } }).decision, 'CONTINUE')
+  const stepStop = reviewBudgetGate({ lead: { calls: 30 }, team: { totalTokens: 2999999 } })
+  assert.equal(stepStop.decision, 'STOP')
+  assert.deepEqual(stepStop.reasons, ['lead steps 30 >= 30'])
+  const tokenStop = reviewBudgetGate({ lead: { calls: 29 }, team: { totalTokens: 3000000 } })
+  assert.equal(tokenStop.decision, 'STOP')
+  assert.deepEqual(tokenStop.reasons, ['team tokens 3000000 >= 3000000'])
+  const missing = reviewBudgetGate({ lead: {}, team: {} })
+  assert.equal(missing.decision, 'STOP')
+  assert.deepEqual(missing.reasons, ['lead.calls unavailable', 'team.totalTokens unavailable'])
+})
+
+test('v7.30 team-usage --gate exits 0 for CONTINUE and 3 for STOP', () => {
+  const fx = fixture()
+  const env = { ...process.env, CODING_TOKEN_SESSIONS_ROOT: fx.sessionsRoot, CODING_TOKEN_PROJCACHE_ROOT: fx.projcacheRoot }
+  const runGate = (session, name) => {
+    const outFile = join(fx.base, name)
+    const fd = openSync(outFile, 'w')
+    const sp = spawnSync(process.execPath, [cli, '--session', session, '--gate'], { env, stdio: ['ignore', fd, 'ignore'] })
+    return { status: sp.status, gate: JSON.parse(readFileSync(outFile, 'utf8')) }
+  }
+  const cont = runGate('session-parent', 'gate-continue.json')
+  assert.equal(cont.status, 0)
+  assert.equal(cont.gate.decision, 'CONTINUE')
+  assert.equal(cont.gate.leadSteps, 2)
+  assert.equal(cont.gate.teamTokens, 73)
+  const bigDir = join(fx.wsDir, 'session-over')
+  mkdirSync(bigDir, { recursive: true })
+  const events = [{ type: 'session', id: 'session-over', cwd: '/wk' }, ...Array.from({ length: 30 }, () => ({ type: 'assistant/message', data: { message: { usage: { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, reasoningTokens: 0 } } } }))]
+  writeFileSync(join(bigDir, 'session.v4.jsonl.zstd'), events.map(e => JSON.stringify(e)).join('\n') + '\n')
+  const stop = runGate('session-over', 'gate-stop.json')
+  assert.equal(stop.status, 3)
+  assert.equal(stop.gate.decision, 'STOP')
+  assert.deepEqual(stop.gate.reasons, ['lead steps 30 >= 30'])
+})
+
+test('v7.34 collectTeamUsageCached reuses a fresh result within TTL and bypasses with ttl 0', () => {
+  const fx = fixture()
+  const roots = { sessionsRoot: fx.sessionsRoot, projcacheRoot: fx.projcacheRoot }
+  clearTeamUsageCache()
+  const a = collectTeamUsageCached({ sessionId: 'session-parent', roots }, 5000)
+  const b = collectTeamUsageCached({ sessionId: 'session-parent', roots }, 5000)
+  assert.equal(a, b, 'within TTL the same cached object is returned (no re-read)')
+  const c = collectTeamUsageCached({ sessionId: 'session-parent', roots }, 0)
+  assert.notEqual(c, a, 'ttl 0 forces a fresh collect')
+  assert.equal(c.team.totalTokens, a.team.totalTokens)
+  clearTeamUsageCache()
+})
